@@ -16,11 +16,19 @@ const {
 function generateAppointmentUserEmail(data = {}) {
   const appointment = data.appointment || data;
   const slot = data.slot || appointment.slot;
+  const patient = appointment.patient || data.patient;
 
-  const patientName = appointment.patientName || data.name || 'Valued Patient';
+  const patientName = appointment.patientName || data.name || (patient && patient.name) || 'Valued Patient';
   const bookingId = appointment._id
     ? `#APPT-${String(appointment._id).slice(-8).toUpperCase()}`
     : (appointment.bookingId || '#APPT-NEW');
+
+  // Official Clinic Patient ID (e.g. MD'sH/101/01)
+  const patientId = appointment.customerId ||
+    (patient && typeof patient === 'object' && patient.patientId) ||
+    data.patientId ||
+    data.customerId ||
+    null;
 
   const concernText = appointment.concern === 'Other' && appointment.customConcern
     ? `Other (${appointment.customConcern})`
@@ -67,9 +75,16 @@ function generateAppointmentUserEmail(data = {}) {
 
   const tableRows = [
     renderTableRow('Booking Reference ID', `<span style="font-family: monospace; font-size: 15px; font-weight: 700; color: #047857;">${bookingId}</span>`, isAlt()),
-    renderTableRow('Patient Name', `<strong>${patientName}</strong>`, isAlt()),
-    renderTableRow('Booking Type', `<strong style="color: ${isOnline ? '#0284c7' : '#047857'}; font-size: 14px;">${bookingTypeDisplay}</strong>`, isAlt()),
   ];
+
+  if (patientId) {
+    tableRows.push(renderTableRow('Patient ID', `<span style="font-family: monospace; font-size: 15px; font-weight: 700; color: #047857; background: #ecfdf5; padding: 2px 8px; border-radius: 4px; border: 1px solid #a7f3d0;">${patientId}</span>`, isAlt()));
+  }
+
+  tableRows.push(
+    renderTableRow('Patient Name', `<strong>${patientName}</strong>`, isAlt()),
+    renderTableRow('Booking Type', `<strong style="color: ${isOnline ? '#0284c7' : '#047857'}; font-size: 14px;">${bookingTypeDisplay}</strong>`, isAlt())
+  );
 
   if (isOnline && planDisplay) {
     tableRows.push(renderTableRow('Plan', `<strong>${planDisplay}</strong>`, isAlt()));
@@ -119,7 +134,7 @@ function generateAppointmentUserEmail(data = {}) {
 
   const content = `
     <div style="font-size: 15px; line-height: 1.6; color: #334155; margin-bottom: 20px;">
-      <p style="margin: 0 0 12px 0;">Dear <strong>${patientName}</strong>,</p>
+      <p style="margin: 0 0 12px 0;">Dear <strong>${patientName}</strong>${patientId ? ` &nbsp;(<span style="color: #047857; font-family: monospace; font-weight: 700;">Patient ID: ${patientId}</span>)` : ''},</p>
       <p style="margin: 0 0 16px 0;">
         Your homoeopathy consultation appointment has been <strong>successfully booked</strong>.
       </p>

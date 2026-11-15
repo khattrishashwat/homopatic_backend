@@ -15,11 +15,13 @@ const SlotSchema = new mongoose.Schema({
 });
 
 SlotSchema.virtual('startHour').get(function getStartHour() {
-  return this.startTime.toLocaleTimeString('en-GB', { hour: '2-digit', hour12: false });
+  if (!this.startTime) return '';
+  return this.startTime.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false });
 });
 
 SlotSchema.virtual('endHour').get(function getEndHour() {
-  return this.endTime.toLocaleTimeString('en-GB', { hour: '2-digit', hour12: false });
+  if (!this.endTime) return '';
+  return this.endTime.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false });
 });
 
 SlotSchema.set('toJSON', { virtuals: true });

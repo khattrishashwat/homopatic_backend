@@ -130,6 +130,8 @@ exports.createOrder = async (data) => {
       };
     } catch (err) {
       console.error('[OrderService] Razorpay order creation failed:', err.message);
+      // ROLLBACK: Delete newly created pending order to prevent orphaned database records
+      await Order.findByIdAndDelete(order._id);
       const error = new Error(`Payment gateway initialization failed: ${err.message}`);
       error.statusCode = 502;
       throw error;
@@ -157,7 +159,10 @@ exports.verifyOrderPayment = async ({ orderId, razorpay_order_id, razorpay_payme
     amount: order.total,
   });
 
+  const wasCompleted = order.payment_status === 'completed' && ['processing', 'shipped', 'dispatched', 'delivered'].includes(order.order_status);
+
   order.payment_status = 'completed';
+  order.order_status = 'processing'; // Update business status to processing
   order.razorpay_payment_id = razorpay_payment_id;
   order.razorpay_signature = razorpay_signature;
   if (payment) {
@@ -165,29 +170,73 @@ exports.verifyOrderPayment = async ({ orderId, razorpay_order_id, razorpay_payme
   }
   await order.save();
 
-  // Record coupon usage now that payment is verified
-  if (order.coupon_code) {
-    await couponService.recordCouponUsage({
-      couponId: order.coupon,
-      couponCode: order.coupon_code,
-      orderId: order._id,
-      customerEmail: order.customer_email,
-      customerMobile: order.customer_phone,
-      discountAmount: order.discount,
-    });
+  // Record coupon usage and dispatch emails only on first completion
+  if (!wasCompleted) {
+    if (order.coupon_code) {
+      await couponService.recordCouponUsage({
+        couponId: order.coupon,
+        couponCode: order.coupon_code,
+        orderId: order._id,
+        customerEmail: order.customer_email,
+        customerMobile: order.customer_phone,
+        discountAmount: order.discount,
+      });
+    }
+
+    Order.findById(order._id)
+      .populate('items.product payment user coupon')
+      .then((populatedOrder) => {
+        emailService.sendOrderEmails(populatedOrder || order);
+      })
+      .catch((err) => {
+        console.error('[OrderService] Online order confirmation email dispatch error:', err.message);
+      });
   }
 
-  // Dispatch confirmation emails to customer and admin now that online payment is confirmed
-  Order.findById(order._id)
-    .populate('items.product payment user coupon')
-    .then((populatedOrder) => {
-      emailService.sendOrderEmails(populatedOrder || order);
-    })
-    .catch((err) => {
-      console.error('[OrderService] Online order confirmation email dispatch error:', err.message);
-    });
-
   return order;
+};
+
+exports.retryOrderPayment = async (orderId) => {
+  const order = await Order.findById(orderId);
+  if (!order) {
+    const error = new Error('Order not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (order.payment_status === 'completed' || order.order_status === 'processing') {
+    const error = new Error('Order is already paid and being processed');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (['cancelled', 'refunded'].includes(order.order_status)) {
+    const error = new Error(`Cannot retry payment for a ${order.order_status} order`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // Create a fresh Razorpay order attempt for this existing order
+  const razorpayOrder = await paymentService.createOrder({
+    amount: order.total,
+    orderId: order._id,
+    userId: order.user,
+    customerName: order.customer_name,
+    customerEmail: order.customer_email,
+    customerPhone: order.customer_phone,
+    description: `Retry Payment for Order #${order.order_number}`,
+  });
+
+  order.razorpay_order_id = razorpayOrder.orderId;
+  order.payment = razorpayOrder.paymentId;
+  order.payment_status = 'pending';
+  order.updated_at = new Date();
+  await order.save();
+
+  return {
+    order,
+    razorpayOrder,
+  };
 };
 
 exports.getOrderById = async (id) => {

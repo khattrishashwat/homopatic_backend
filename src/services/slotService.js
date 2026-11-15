@@ -216,9 +216,8 @@ exports.makeAllSlotsAvailable = async () => {
 };
 
 exports.deleteWeekdaySlots = async () => {
-  return Slot.deleteMany({
-    $expr: { $not: [{ $in: [{ $dayOfWeek: '$startTime' }, [1, 7]] }] },
-  });
+  // Deprecated & disabled to protect active Monday-Friday clinic schedules and existing patient bookings
+  return { acknowledged: true, deletedCount: 0 };
 };
 
 exports.generateWeekendSlots = async ({ daysAhead, intervalMinutes } = {}) => {
@@ -228,7 +227,7 @@ exports.generateWeekendSlots = async ({ daysAhead, intervalMinutes } = {}) => {
   const endDate = addDays(today, days);
   const slots = [];
 
-  await exports.deleteWeekdaySlots();
+  // Preserves existing slots safely without wiping weekday schedules
 
   for (let day = new Date(today); day <= endDate; day = addDays(day, 1)) {
     if (!isWeekend(day)) {

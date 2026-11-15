@@ -1,6 +1,8 @@
 const Appointment = require('../models/Appointment');
 const Slot = require('../models/Slot');
 const SiteSettings = require('../models/SiteSettings');
+const Patient = require('../models/Patient');
+const patientService = require('../modules/patients/patient.service');
 const paymentService = require('./paymentService');
 const emailService = require('./emailService');
 const whatsappService = require('./whatsappService');
@@ -26,13 +28,20 @@ const validateConsultationType = (type) => {
 
 const sendBookingNotifications = async (appointment, slot) => {
   try {
+    let populatedAppt = appointment;
+    if (!populatedAppt.patient || typeof populatedAppt.patient !== 'object' || !populatedAppt.customerId) {
+      const fresh = await Appointment.findById(appointment._id).populate('patient slot').lean().catch(() => null);
+      if (fresh) populatedAppt = fresh;
+    }
+
+    const resolvedSlot = slot || populatedAppt.slot;
     const settings = await SiteSettings.findOne().lean().catch(() => null);
 
     // 1. WhatsApp to Patient
-    if (appointment.patientPhone) {
-      const patientMsg = whatsappService.formatAppointmentMessage(appointment, slot);
+    if (populatedAppt.patientPhone) {
+      const patientMsg = whatsappService.formatAppointmentMessage(populatedAppt, resolvedSlot);
       await whatsappService.sendWhatsAppMessage({
-        to: appointment.patientPhone,
+        to: populatedAppt.patientPhone,
         body: patientMsg,
       }).catch((e) => console.log('[Notification WhatsApp Patient Error]:', e.message));
     }
@@ -40,7 +49,7 @@ const sendBookingNotifications = async (appointment, slot) => {
     // 2. WhatsApp to Clinic Admin
     const adminPhone = process.env.ADMIN_WHATSAPP || process.env.WHATSAPP_NUMBER || settings?.social_links?.whatsapp || settings?.phone || '+917668610031';
     if (adminPhone) {
-      const adminMsg = `🚨 *NEW APPOINTMENT BOOKED*\n\n` + whatsappService.formatAppointmentMessage(appointment, slot);
+      const adminMsg = `🚨 *NEW APPOINTMENT BOOKED*\n\n` + whatsappService.formatAppointmentMessage(populatedAppt, resolvedSlot);
       await whatsappService.sendWhatsAppMessage({
         to: adminPhone,
         body: adminMsg,
@@ -48,7 +57,7 @@ const sendBookingNotifications = async (appointment, slot) => {
     }
 
     // 3. Email to Patient and Clinic Admin via Nodemailer
-    await emailService.sendAppointmentBookingEmails(appointment, slot)
+    await emailService.sendAppointmentBookingEmails(populatedAppt, resolvedSlot)
       .catch((e) => console.log('[Notification Email Booking Error]:', e.message));
   } catch (error) {
     console.error('[sendBookingNotifications error]:', error.message);
@@ -70,21 +79,44 @@ exports.bookAppointment = async (data) => {
     throw error;
   }
 
-  const slot = await Slot.findById(data.slotId);
-  if (!slot || !slot.available) {
+  // 1. Initial check & past slot validation
+  const slotCheck = await Slot.findById(data.slotId);
+  if (!slotCheck) {
     const error = new Error('Selected slot is not available');
     error.statusCode = 400;
     throw error;
   }
 
-  // Double booking prevention: Check if active appointment already references this slot
+  if (new Date(slotCheck.startTime).getTime() <= Date.now()) {
+    const error = new Error('Cannot book an appointment for a past time slot');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // 2. Atomic slot reservation to prevent race conditions & double-booking
+  const slot = await Slot.findOneAndUpdate(
+    {
+      _id: data.slotId,
+      available: true,
+      startTime: { $gt: new Date() },
+    },
+    { $set: { available: false } },
+    { new: true }
+  );
+
+  if (!slot) {
+    const error = new Error('Selected slot is already booked or no longer available');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  // Secondary double booking prevention check
   const existingActive = await Appointment.findOne({
     slot: slot._id,
     status: { $in: ['confirmed', 'pending'] },
   });
   if (existingActive) {
-    slot.available = false;
-    await slot.save();
+    await Slot.findByIdAndUpdate(slot._id, { available: true });
     const error = new Error('Selected slot is already booked');
     error.statusCode = 400;
     throw error;
@@ -116,6 +148,7 @@ exports.bookAppointment = async (data) => {
   });
 
   if (slot.bookingType && slot.bookingType !== 'both' && slot.bookingType !== consultationType) {
+    await Slot.findByIdAndUpdate(slot._id, { available: true });
     const error = new Error(`This time slot is configured for ${slot.bookingType} bookings only.`);
     error.statusCode = 400;
     throw error;
@@ -133,14 +166,82 @@ exports.bookAppointment = async (data) => {
   const customConcern = data.customConcern || '';
   const finalReason = finalConcern === 'Other' && customConcern ? `Other: ${customConcern}` : finalConcern;
 
+  // Resolve or create official clinic Patient profile (MD'sH/xxx/01)
+  let patientDoc = null;
+  const rawPhone = data.phone ? String(data.phone).trim() : '';
+  const rawEmail = data.email ? String(data.email).trim().toLowerCase() : '';
+
+  if (data.patientId) {
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(data.patientId);
+    patientDoc = await Patient.findOne({
+      $or: [
+        ...(isObjectId ? [{ _id: data.patientId }] : []),
+        { patientId: data.patientId },
+      ],
+    });
+  }
+
+  if (!patientDoc && rawPhone) {
+    patientDoc = await Patient.findOne({ phone: rawPhone });
+  }
+
+  if (!patientDoc && rawEmail) {
+    patientDoc = await Patient.findOne({ email: rawEmail });
+  }
+
+  if (!patientDoc) {
+    const clinicCode = '01';
+    const newPatientId = await patientService.generatePatientId(clinicCode);
+    patientDoc = await Patient.create({
+      patientId: newPatientId,
+      name: data.name.trim(),
+      email: rawEmail,
+      phone: rawPhone,
+      age: data.age ? Number(data.age) : undefined,
+      gender: data.gender || '',
+      clinic_code: clinicCode,
+      address: {
+        street: data.address ? data.address.trim() : '',
+        city: data.city ? data.city.trim() : '',
+        postal_code: data.pincode ? data.pincode.trim() : '',
+        country: 'India',
+      },
+    });
+  } else {
+    let updated = false;
+    if ((patientDoc.age === undefined || patientDoc.age === null) && data.age) {
+      patientDoc.age = Number(data.age);
+      updated = true;
+    }
+    if (!patientDoc.email && rawEmail) {
+      patientDoc.email = rawEmail;
+      updated = true;
+    }
+    if ((!patientDoc.address?.street || !patientDoc.address?.city) && (data.address || data.city)) {
+      patientDoc.address = {
+        street: data.address ? data.address.trim() : (patientDoc.address?.street || ''),
+        city: data.city ? data.city.trim() : (patientDoc.address?.city || ''),
+        postal_code: data.pincode ? data.pincode.trim() : (patientDoc.address?.postal_code || ''),
+        country: 'India',
+      };
+      updated = true;
+    }
+    if (updated) {
+      await patientDoc.save().catch((err) => console.warn('[Patient update non-fatal]:', err.message));
+    }
+  }
+
+  const patientObjectId = patientDoc ? patientDoc._id : (data.patientId || undefined);
+  const officialPatientId = patientDoc ? patientDoc.patientId : (data.customerId || undefined);
+
   const slotDate = slot.startTime ? new Date(slot.startTime) : new Date();
   const slotTimeStr = slot.startTime
-    ? new Date(slot.startTime).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })
+    ? new Date(slot.startTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
     : 'Scheduled';
 
   const appointment = await Appointment.create({
     user: data.userId,
-    patient: data.patientId,
+    patient: patientObjectId,
     patientName: data.name.trim(),
     patientEmail: data.email ? data.email.trim() : undefined,
     patientPhone: data.phone ? data.phone.trim() : undefined,
@@ -165,43 +266,47 @@ exports.bookAppointment = async (data) => {
       ? '15_days'
       : (pricing.planType === 'ONE_MONTH' ? '30_days' : undefined),
     courierCharge: 0,
-    age: data.age ? Number(data.age) : undefined,
+    age: data.age ? Number(data.age) : (patientDoc?.age || undefined),
     consultation_type: consultationType,
     appointmentDate: slotDate,
     appointmentTime: slotTimeStr,
-    customerId: data.customerId || (data.patientId ? String(data.patientId) : undefined),
+    customerId: officialPatientId,
     leadId: data.leadId || undefined,
     notes: data.notes || (bookingType === 'ONLINE'
       ? `Online Appointment | Plan: ${pricing.planLabel} (₹${pricing.baseAmount}) | Delivery: Included | Address: ${data.address || '-'}, ${data.city || '-'} - ${data.pincode || '-'}`
       : `Offline Appointment (₹${pricing.baseAmount}) | City: ${data.city || '-'}`),
   });
 
-  slot.available = false;
-  await slot.save();
-
-  const populated = await appointment.populate('slot');
+  const populated = await appointment.populate('slot patient');
 
   if (isOnlinePayment) {
-    const razorpayOrder = await paymentService.createOrder({
-      amount: pricing.totalAmount, // Strictly backend calculated
-      appointmentId: appointment._id,
-      patientId: data.patientId,
-      userId: data.userId,
-      customerName: appointment.patientName,
-      customerEmail: appointment.patientEmail,
-      customerPhone: appointment.patientPhone,
-      description: bookingType === 'ONLINE'
-        ? `Online Appointment (${pricing.planLabel})`
-        : 'Offline Clinic Appointment',
-    });
+    try {
+      const razorpayOrder = await paymentService.createOrder({
+        amount: pricing.totalAmount, // Strictly backend calculated
+        appointmentId: appointment._id,
+        patientId: patientObjectId,
+        userId: data.userId,
+        customerName: appointment.patientName,
+        customerEmail: appointment.patientEmail,
+        customerPhone: appointment.patientPhone,
+        description: bookingType === 'ONLINE'
+          ? `Online Appointment (${pricing.planLabel})`
+          : 'Offline Clinic Appointment',
+      });
 
-    appointment.razorpayOrderId = razorpayOrder.orderId;
-    await appointment.save();
+      appointment.razorpayOrderId = razorpayOrder.orderId;
+      await appointment.save();
 
-    return {
-      appointment: populated,
-      razorpayOrder,
-    };
+      return {
+        appointment: populated,
+        razorpayOrder,
+      };
+    } catch (orderError) {
+      // Rollback: delete unconfirmed appointment and restore slot availability
+      await Appointment.findByIdAndDelete(appointment._id);
+      await Slot.findByIdAndUpdate(slot._id, { available: true });
+      throw orderError;
+    }
   }
 
   // Offline payment: dispatch notifications immediately
@@ -213,7 +318,7 @@ exports.bookAppointment = async (data) => {
 };
 
 exports.verifyAppointmentPayment = async ({ appointmentId, razorpay_order_id, razorpay_payment_id, razorpay_signature }) => {
-  const appointment = await Appointment.findById(appointmentId).populate('slot');
+  const appointment = await Appointment.findById(appointmentId).populate('slot patient');
   if (!appointment) {
     const error = new Error('Appointment not found');
     error.statusCode = 404;
@@ -225,8 +330,10 @@ exports.verifyAppointmentPayment = async ({ appointmentId, razorpay_order_id, ra
     razorpay_payment_id,
     razorpay_signature,
     appointmentId: appointment._id,
-    amount: appointment.amount,
+    amount: appointment.totalAmount !== undefined ? appointment.totalAmount : appointment.amount,
   });
+
+  const wasConfirmed = appointment.status === 'confirmed' && appointment.payment_status === 'paid';
 
   appointment.payment_status = 'paid';
   appointment.status = 'confirmed';
@@ -235,8 +342,16 @@ exports.verifyAppointmentPayment = async ({ appointmentId, razorpay_order_id, ra
   appointment.razorpaySignature = razorpay_signature;
   await appointment.save();
 
-  // Send confirmation notifications after payment verification
-  sendBookingNotifications(appointment, appointment.slot);
+  // Ensure slot reservation is preserved
+  if (appointment.slot) {
+    const slotId = appointment.slot._id || appointment.slot;
+    await Slot.findByIdAndUpdate(slotId, { available: false });
+  }
+
+  // Send confirmation notifications only on first confirmation
+  if (!wasConfirmed) {
+    sendBookingNotifications(appointment, appointment.slot);
+  }
 
   return appointment;
 };
@@ -328,8 +443,34 @@ exports.updateAppointmentStatus = async (id, status) => {
     throw error;
   }
 
+  const previousStatus = appointment.status;
   appointment.status = status;
-  return appointment.save();
+  await appointment.save();
+
+  // If status is cancelled or rejected, release the slot for new patient bookings
+  if (['cancelled', 'rejected'].includes(status) && ['pending', 'confirmed'].includes(previousStatus)) {
+    if (appointment.slot) {
+      const slotId = appointment.slot._id || appointment.slot;
+      const otherActive = await Appointment.findOne({
+        _id: { $ne: appointment._id },
+        slot: slotId,
+        status: { $in: ['confirmed', 'pending'] },
+      });
+      if (!otherActive) {
+        await Slot.findByIdAndUpdate(slotId, { available: true });
+      }
+    }
+  }
+
+  // Dispatch status update notifications to Admin and Patient
+  if (previousStatus !== status) {
+    appointment.populate('slot patient').then((pop) => {
+      emailService.sendAppointmentStatusEmail(pop || appointment, status)
+        .catch((e) => console.log('[Notification Status Email Error]:', e.message));
+    }).catch(() => {});
+  }
+
+  return appointment;
 };
 
 exports.rescheduleAppointment = async (id, newSlotId, reason) => {
@@ -343,6 +484,13 @@ exports.rescheduleAppointment = async (id, newSlotId, reason) => {
   const slot = await Slot.findById(newSlotId);
   if (!slot || !slot.available) {
     const error = new Error('Target slot is not available');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const consultationType = appointment.consultation_type || (String(appointment.bookingType).toLowerCase() === 'offline' ? 'offline' : 'online');
+  if (slot.bookingType && slot.bookingType !== 'both' && slot.bookingType !== consultationType) {
+    const error = new Error(`Target slot is configured for ${slot.bookingType} bookings only.`);
     error.statusCode = 400;
     throw error;
   }
@@ -366,7 +514,15 @@ exports.rescheduleAppointment = async (id, newSlotId, reason) => {
     await Slot.findByIdAndUpdate(previousSlot, { available: true });
   }
 
-  return appointment.save();
+  const saved = await appointment.save();
+
+  // Dispatch reschedule email to Admin and Patient
+  saved.populate('slot patient').then((pop) => {
+    emailService.sendAppointmentRescheduleEmail(pop || saved, slot, previousSlot, reason)
+      .catch((e) => console.log('[Notification Reschedule Email Error]:', e.message));
+  }).catch(() => {});
+
+  return saved;
 };
 
 exports.setConsultationMode = async (id, consultationType) => {

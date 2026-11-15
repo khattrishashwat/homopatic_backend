@@ -5,6 +5,8 @@ const orderController = require('../../modules/orders/order.controller');
 
 router.post('/', orderController.createOrder);
 router.post('/verify-payment', orderController.verifyOrderPayment);
+router.post('/retry-payment', orderController.retryPayment);
+router.post('/:id/retry-payment', orderController.retryPayment);
 router.get('/track/:orderNumber', orderController.trackOrder);
 
 router.use(authMiddleware.requireAuth);

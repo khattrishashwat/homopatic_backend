@@ -68,7 +68,24 @@ const app = express();
 
 app.use(cors());
 
-app.use(express.json({ limit: '50mb' }));
+// ======================================================
+// Razorpay Webhook Endpoint
+// (Registered before global express.json to preserve original raw body buffer)
+// ======================================================
+const paymentController = require('./controllers/user/paymentController');
+
+app.post(
+  '/api/web/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  paymentController.handleWebhook
+);
+
+app.use(express.json({
+  limit: '50mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 

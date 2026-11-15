@@ -47,7 +47,12 @@ exports.generatePrescriptionPdf = async (prescription) => {
   const patientId = patientSnapshot.patientId || patient.patientId || 'N/A';
   const patientName = patientSnapshot.name || patient.name || 'Patient';
   const gender = patientSnapshot.gender || patient.gender || '-';
-  const age = patientSnapshot.age || (patient.dob ? Math.floor((Date.now() - new Date(patient.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : '-');
+  const rawAge = patientSnapshot.age !== undefined && patientSnapshot.age !== null
+    ? patientSnapshot.age
+    : (patient.age !== undefined && patient.age !== null
+      ? patient.age
+      : (patient.dob ? Math.floor((Date.now() - new Date(patient.dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000)) : null));
+  const ageDisplay = rawAge !== null && rawAge !== undefined && !isNaN(rawAge) ? `${rawAge}y` : '-';
   const rxDate = prescription.prescription_date ? new Date(prescription.prescription_date).toLocaleDateString('en-IN') : new Date(prescription.created_at).toLocaleDateString('en-IN');
   const rxNo = prescription.prescriptionNumber || `RX-${String(prescription._id).slice(-6).toUpperCase()}`;
 
@@ -56,7 +61,7 @@ exports.generatePrescriptionPdf = async (prescription) => {
   doc.fillColor(textColor).font('Helvetica-Bold').fontSize(9);
   doc.text('Patient ID:', 48, 134).font('Helvetica').text(patientId, 105, 134);
   doc.font('Helvetica-Bold').text('Name:', 220, 134).font('Helvetica').text(patientName, 255, 134);
-  doc.font('Helvetica-Bold').text('Age / Gender:', 410, 134).font('Helvetica').text(`${age}y / ${gender}`, 475, 134);
+  doc.font('Helvetica-Bold').text('Age / Gender:', 410, 134).font('Helvetica').text(`${ageDisplay} / ${gender}`, 475, 134);
 
   doc.font('Helvetica-Bold').text('Date:', 48, 149).font('Helvetica').text(rxDate, 78, 149);
   doc.font('Helvetica-Bold').text('Rx No:', 220, 149).font('Helvetica').text(rxNo, 255, 149);

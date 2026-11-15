@@ -1,9 +1,62 @@
 const cron = require('node-cron');
 const slotService = require('../services/slotService');
 const Appointment = require('../models/Appointment');
+const Slot = require('../models/Slot');
+const Payment = require('../models/Payment');
+const paymentService = require('../services/paymentService');
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
 const emailService = require('../services/emailService');
+
+const releaseAbandonedPendingAppointments = async () => {
+  try {
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const expiredAppointments = await Appointment.find({
+      status: 'pending',
+      payment_status: 'pending',
+      paymentMethod: 'online',
+      createdAt: { $lte: fifteenMinutesAgo },
+    });
+
+    for (const appt of expiredAppointments) {
+      // Safety guard: Verify no successful captured payment exists for this appointment
+      const capturedPayment = await Payment.findOne({
+        $or: [
+          { appointment: appt._id, status: 'captured' },
+          ...(appt.razorpayOrderId ? [{ razorpay_order_id: appt.razorpayOrderId, status: 'captured' }] : []),
+        ],
+      });
+
+      if (capturedPayment) {
+        // Auto-heal appointment instead of cancelling!
+        appt.payment_status = 'paid';
+        appt.status = 'confirmed';
+        if (capturedPayment.razorpay_payment_id) {
+          appt.razorpayPaymentId = capturedPayment.razorpay_payment_id;
+        }
+        await appt.save();
+        console.log(`[Scheduler] Auto-healed appointment ${appt._id} from captured payment.`);
+        continue;
+      }
+
+      // Safe to cancel genuinely abandoned reservation
+      appt.status = 'cancelled';
+      await appt.save();
+      if (appt.slot) {
+        const otherActive = await Appointment.findOne({
+          _id: { $ne: appt._id },
+          slot: appt.slot,
+          status: { $in: ['confirmed', 'pending'] },
+        });
+        if (!otherActive) {
+          await Slot.findByIdAndUpdate(appt.slot, { available: true });
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Abandoned pending appointment release failed:', error.message);
+  }
+};
 
 const generateWeekendSlots = async () => {
   try {
@@ -70,11 +123,28 @@ exports.scheduleDailyReports = () => {
 };
 
 exports.scheduleSlotGeneration = () => {
-  generateWeekendSlots();
+  // Check and release any abandoned pending online reservations on boot
+  releaseAbandonedPendingAppointments();
   sendAppointmentReminders();
 
+  // Run abandoned reservation release every 5 minutes
+  cron.schedule('*/5 * * * *', () => {
+    releaseAbandonedPendingAppointments();
+  });
+
+  // Run payment reconciliation every 10 minutes
+  cron.schedule('*/10 * * * *', async () => {
+    try {
+      await paymentService.reconcilePendingPayments(20);
+    } catch (err) {
+      console.error('[Scheduler] Payment reconciliation error:', err.message);
+    }
+  });
+
+  // Run daily appointment reminders at midnight
   cron.schedule('0 0 * * *', () => {
-    generateWeekendSlots();
     sendAppointmentReminders();
   });
 };
+
+exports.releaseAbandonedPendingAppointments = releaseAbandonedPendingAppointments;

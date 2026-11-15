@@ -54,7 +54,7 @@ exports.formatAppointmentMessage = (appointment, slot) => {
     : (appointment.concern || appointment.reason || 'General Consultation');
 
   const slotTime = slot
-    ? `${new Date(slot.startTime).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} at ${new Date(slot.startTime).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })}`
+    ? `${new Date(slot.startTime).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} at ${new Date(slot.startTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })}`
     : (appointment.appointmentTime || 'Scheduled slot');
 
   const rawType = appointment.bookingType || appointment.consultation_type || 'offline';

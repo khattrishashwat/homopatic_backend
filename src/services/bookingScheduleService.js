@@ -401,11 +401,15 @@ const getAvailableSlots = async ({ type, date, daysAhead = 30 } = {}) => {
   // If a specific date is requested
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     await generateSlotsForDate(bookingType, date);
+    const now = new Date();
+    const istFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' });
+    const todayStr = istFormatter.format(now);
     const dayStart = new Date(`${date}T00:00:00+05:30`);
     const dayEnd = new Date(`${date}T23:59:59.999+05:30`);
+    const minStartTime = (date === todayStr) ? now : dayStart;
 
     return Slot.find({
-      startTime: { $gte: dayStart, $lte: dayEnd },
+      startTime: { $gte: minStartTime, $lte: dayEnd },
       $or: [
         { bookingType: { $in: [bookingType, 'both'] } },
         { bookingType: { $exists: false } },

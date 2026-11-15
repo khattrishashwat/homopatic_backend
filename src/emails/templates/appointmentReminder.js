@@ -16,11 +16,19 @@ function generateAppointmentReminderEmail(data = {}) {
   const appointment = data.appointment || data;
   const user = data.user || {};
   const slot = data.slot || appointment.slot;
+  const patient = appointment.patient || user;
 
-  const patientName = user.name || appointment.patientName || data.name || 'Valued Patient';
+  const patientName = user.name || appointment.patientName || data.name || (patient && patient.name) || 'Valued Patient';
   const bookingId = appointment._id
     ? `#APPT-${String(appointment._id).slice(-8).toUpperCase()}`
     : (appointment.bookingId || '#APPT-REMINDER');
+
+  // Official Clinic Patient ID (e.g. MD'sH/101/01)
+  const patientId = appointment.customerId ||
+    (patient && typeof patient === 'object' && patient.patientId) ||
+    user.patientId ||
+    data.patientId ||
+    null;
 
   const consultationType = appointment.consultation_type || appointment.consultationType || 'offline';
   const isOnline = String(consultationType).toLowerCase() === 'online';
@@ -42,6 +50,7 @@ function generateAppointmentReminderEmail(data = {}) {
 
   const tableRows = [
     renderTableRow('Booking Reference ID', `<span style="font-family: monospace; font-size: 15px; font-weight: 700; color: #047857;">${bookingId}</span>`, isAlt()),
+    ...(patientId ? [renderTableRow('Patient ID', `<span style="font-family: monospace; font-size: 15px; font-weight: 700; color: #047857; background: #ecfdf5; padding: 2px 8px; border-radius: 4px; border: 1px solid #a7f3d0;">${patientId}</span>`, isAlt())] : []),
     renderTableRow('Patient Name', `<strong>${patientName}</strong>`, isAlt()),
     renderTableRow('Consultation Type', renderConsultationBadge(consultationType), isAlt()),
     renderTableRow('Health Concern', concernText, isAlt()),

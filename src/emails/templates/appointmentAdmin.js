@@ -17,11 +17,19 @@ const {
 function generateAppointmentAdminEmail(data = {}) {
   const appointment = data.appointment || data;
   const slot = data.slot || appointment.slot;
+  const patient = appointment.patient || data.patient;
 
-  const patientName = appointment.patientName || data.name || 'Patient';
+  const patientName = appointment.patientName || data.name || (patient && patient.name) || 'Patient';
   const bookingId = appointment._id
     ? `#APPT-${String(appointment._id).slice(-8).toUpperCase()}`
     : (appointment.bookingId || '#APPT-NEW');
+
+  // Official Clinic Patient ID (e.g. MD'sH/101/01)
+  const patientId = appointment.customerId ||
+    (patient && typeof patient === 'object' && patient.patientId) ||
+    data.patientId ||
+    data.customerId ||
+    'Not assigned';
 
   const concernText = appointment.concern === 'Other' && appointment.customConcern
     ? `Other (${appointment.customConcern})`
@@ -65,13 +73,14 @@ function generateAppointmentAdminEmail(data = {}) {
   const orderId = appointment.razorpayOrderId || 'Not provided';
 
   const patientRows = [
-    renderTableRow('Patient Name', `<strong>${patientName}</strong>`, false),
-    renderTableRow('Email Address', patientEmail, true),
-    renderTableRow('Phone Number', `<a href="tel:${patientPhone}" style="color: #047857; text-decoration: none; font-weight: 600;">${patientPhone}</a>`, false),
-    renderTableRow('Health Concern', `<span style="font-weight: 600; color: #047857;">${concernText}</span>`, true),
+    renderTableRow('Patient ID', `<span style="font-family: monospace; font-size: 14px; font-weight: 700; color: #047857; background: #ecfdf5; padding: 2px 8px; border-radius: 4px; border: 1px solid #a7f3d0;">${patientId}</span>`, false),
+    renderTableRow('Patient Name', `<strong>${patientName}</strong>`, true),
+    renderTableRow('Email Address', patientEmail, false),
+    renderTableRow('Phone Number', `<a href="tel:${patientPhone}" style="color: #047857; text-decoration: none; font-weight: 600;">${patientPhone}</a>`, true),
+    renderTableRow('Health Concern', `<span style="font-weight: 600; color: #047857;">${concernText}</span>`, false),
   ];
   if (age) {
-    patientRows.push(renderTableRow('Age', `${age} Years`, false));
+    patientRows.push(renderTableRow('Age', `${age} Years`, true));
   }
   if (isOnline && address) {
     patientRows.push(renderTableRow('Delivery Address', `${address}, ${city}${pincode ? ` - ${pincode}` : ''}`, true));

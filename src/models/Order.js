@@ -51,4 +51,9 @@ const OrderSchema = new mongoose.Schema({
   updated_at: { type: Date, default: Date.now },
 });
 
+OrderSchema.index({ razorpay_order_id: 1 });
+OrderSchema.index({ customer_phone: 1 });
+OrderSchema.index({ order_status: 1 });
+OrderSchema.index({ payment_status: 1 });
+
 module.exports = mongoose.model('Order', OrderSchema);

@@ -26,4 +26,10 @@ const PaymentSchema = new mongoose.Schema({
   updated_at: { type: Date, default: Date.now },
 });
 
+PaymentSchema.index({ razorpay_order_id: 1 });
+PaymentSchema.index({ razorpay_payment_id: 1 });
+PaymentSchema.index({ appointment: 1 });
+PaymentSchema.index({ order: 1 });
+PaymentSchema.index({ status: 1 });
+
 module.exports = mongoose.model('Payment', PaymentSchema);

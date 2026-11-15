@@ -8,7 +8,8 @@ const CLINIC_INFO = {
   tagline: "Trusted Care for Long-term Wellness",
   phone: "+91 7668610031",
   email: "drparthbhargava@mdshomoeopathy.com",
-  address: "MD's Homoeopathy Clinic",
+  address: "MD's Homoeopathy Clinic, Mathura",
+  website: "https://mdshomoeopathy.com",
   logoUrl: process.env.CLINIC_LOGO_URL || "https://mdshomoeopathy.com/assets/md-logo.png",
 };
 

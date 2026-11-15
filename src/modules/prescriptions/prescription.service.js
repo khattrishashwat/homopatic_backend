@@ -111,11 +111,22 @@ exports.createPrescription = async (data) => {
     throw error;
   }
 
-  // Calculate age
+  // Calculate and resolve age from provided data, patient record, or DOB
   let calculatedAge = undefined;
-  if (patient.dob) {
+  if (data.age !== undefined && data.age !== null && String(data.age).trim() !== '') {
+    const parsedAge = Number(data.age);
+    if (!isNaN(parsedAge)) calculatedAge = parsedAge;
+  } else if (patient.age !== undefined && patient.age !== null && String(patient.age).trim() !== '') {
+    calculatedAge = Number(patient.age);
+  } else if (patient.dob) {
     const diffMs = Date.now() - new Date(patient.dob).getTime();
     calculatedAge = Math.floor(diffMs / (365.25 * 24 * 60 * 60 * 1000));
+  }
+
+  // If patient does not have age saved, save it back to Patient model
+  if (calculatedAge !== undefined && (patient.age === undefined || patient.age === null)) {
+    patient.age = calculatedAge;
+    await patient.save().catch((err) => console.warn('[Patient age update non-fatal]:', err.message));
   }
 
   const prescriptionNumber = await exports.generatePrescriptionNumber();
@@ -141,9 +152,9 @@ exports.createPrescription = async (data) => {
   };
 
   const patient_snapshot = {
-    name: patient.name,
+    name: data.patientName || patient.name,
     patientId: patient.patientId,
-    gender: patient.gender || '-',
+    gender: data.gender || patient.gender || '-',
     age: calculatedAge,
     phone: patient.phone,
   };
@@ -264,6 +275,10 @@ exports.updatePrescription = async (id, data) => {
   if (data.notes !== undefined) prescription.notes = data.notes;
   if (data.title) prescription.title = data.title;
   if (data.status) prescription.status = data.status;
+  if (data.age !== undefined && data.age !== null && String(data.age).trim() !== '') {
+    prescription.patient_snapshot = prescription.patient_snapshot || {};
+    prescription.patient_snapshot.age = Number(data.age);
+  }
   prescription.updated_at = new Date();
 
   await prescription.save();

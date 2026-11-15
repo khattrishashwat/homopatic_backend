@@ -81,4 +81,11 @@ AppointmentSchema.pre('save', function save(next) {
   next();
 });
 
+AppointmentSchema.index({ razorpayOrderId: 1 });
+AppointmentSchema.index({ slot: 1 });
+AppointmentSchema.index({ status: 1 });
+AppointmentSchema.index({ payment_status: 1 });
+AppointmentSchema.index({ appointmentDate: 1 });
+AppointmentSchema.index({ createdAt: 1 });
+
 module.exports = mongoose.model('Appointment', AppointmentSchema);

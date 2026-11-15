@@ -56,6 +56,25 @@ exports.verifyOrderPayment = async (req, res, next) => {
   }
 };
 
+exports.retryPayment = async (req, res, next) => {
+  try {
+    const orderId = req.params.id || req.body.orderId;
+    if (!orderId) {
+      const error = new Error('Order ID is required to retry payment');
+      error.statusCode = 400;
+      throw error;
+    }
+    const result = await orderService.retryOrderPayment(orderId);
+    res.json({
+      success: true,
+      data: result.order,
+      razorpayOrder: result.razorpayOrder,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 exports.getOrderById = async (req, res, next) => {
   try {
     const order = await orderService.getOrderById(req.params.id);

@@ -9,6 +9,13 @@ const {
   generateOrderAdminEmail,
   generateAppointmentReminderEmail,
 } = require('../emails/templates');
+const {
+  wrapEmail,
+  renderTableRow,
+  renderCallout,
+  formatDate,
+  formatTime,
+} = require('../emails/templates/emailBase');
 
 /**
  * Initialize Nodemailer transporter with Hostinger SMTP configuration
@@ -146,40 +153,203 @@ exports.sendAppointmentBookingEmails = async (appointment, slot) => {
   const results = { userEmailResult: null, adminEmailResult: null };
 
   try {
-    const patientEmail = appointment.patientEmail;
+    let apptDoc = appointment.toObject ? appointment.toObject() : { ...appointment };
+    if (!apptDoc.customerId) {
+      const Patient = require('../models/Patient');
+      let patientObj = null;
+      if (apptDoc.patient && typeof apptDoc.patient === 'object' && apptDoc.patient.patientId) {
+        apptDoc.customerId = apptDoc.patient.patientId;
+      } else if (apptDoc.patient) {
+        patientObj = await Patient.findById(apptDoc.patient).lean().catch(() => null);
+      } else if (apptDoc.patientPhone) {
+        patientObj = await Patient.findOne({ phone: apptDoc.patientPhone }).lean().catch(() => null);
+      }
+      if (patientObj) {
+        apptDoc.patient = patientObj;
+        apptDoc.customerId = patientObj.patientId;
+      }
+    }
+
+    const patientEmail = apptDoc.patientEmail;
     const adminEmail = process.env.ADMIN_EMAIL || 'drparthbhargava@mdshomoeopathy.com';
 
     // A) Send to Patient
     if (patientEmail && patientEmail.includes('@')) {
-      const userHtml = generateAppointmentUserEmail({ appointment, slot });
+      const userHtml = generateAppointmentUserEmail({ appointment: apptDoc, slot });
       results.userEmailResult = await exports.sendEmail({
         to: patientEmail,
         subject: "Appointment Booking Confirmed - MD's Homoeopathy",
         html: userHtml,
         emailType: 'appointment_user',
-        userId: appointment.user,
-        appointmentId: appointment._id,
+        userId: apptDoc.user,
+        appointmentId: apptDoc._id,
       });
     } else {
-      console.log('[EmailService] No patient email available for appointment confirmation:', appointment._id);
+      console.log('[EmailService] No patient email available for appointment confirmation:', apptDoc._id);
     }
 
     // B) Send to Admin
     if (adminEmail && adminEmail.includes('@')) {
-      const adminHtml = generateAppointmentAdminEmail({ appointment, slot });
+      const adminHtml = generateAppointmentAdminEmail({ appointment: apptDoc, slot });
       results.adminEmailResult = await exports.sendEmail({
         to: adminEmail,
-        subject: `New Appointment Booked - ${appointment.patientName || 'Patient'}`,
+        subject: `New Appointment Booked - ${apptDoc.patientName || 'Patient'}${apptDoc.customerId ? ` (${apptDoc.customerId})` : ''}`,
         html: adminHtml,
         emailType: 'appointment_admin',
-        userId: appointment.user,
-        appointmentId: appointment._id,
+        userId: apptDoc.user,
+        appointmentId: apptDoc._id,
       });
     }
   } catch (err) {
     console.error('[EmailService.sendAppointmentBookingEmails Error]:', err.message);
   }
 
+  return results;
+};
+
+/**
+ * Send Appointment Status Update Email (cancelled, rejected, confirmed)
+ */
+exports.sendAppointmentStatusEmail = async (appointment, status) => {
+  const results = { userEmailResult: null, adminEmailResult: null };
+  try {
+    let apptDoc = appointment.toObject ? appointment.toObject() : { ...appointment };
+    const patientName = apptDoc.patientName || 'Patient';
+    const patientId = apptDoc.customerId || (apptDoc.patient && apptDoc.patient.patientId) || '';
+    const bookingId = apptDoc._id ? `#APPT-${String(apptDoc._id).slice(-8).toUpperCase()}` : '';
+    const patientEmail = apptDoc.patientEmail;
+    const adminEmail = process.env.ADMIN_EMAIL || 'drparthbhargava@mdshomoeopathy.com';
+
+    const statusTitle = status.charAt(0).toUpperCase() + status.slice(1);
+    const badgeColor = status === 'confirmed' ? '#047857' : (status === 'cancelled' ? '#b91c1c' : '#d97706');
+
+    const adminHtml = wrapEmail({
+      subtitle: `Appointment Status: ${statusTitle}`,
+      content: `
+        <div style="font-size: 15px; line-height: 1.6; color: #334155;">
+          <p>The status of appointment <strong>${bookingId}</strong> has been updated to <strong style="color: ${badgeColor};">${statusTitle}</strong>.</p>
+          <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%" style="border-collapse: collapse; margin: 20px 0; border: 1px solid #e2e8f0; border-radius: 8px;">
+            ${renderTableRow('Booking Reference ID', `<span style="font-family: monospace; font-weight: 700;">${bookingId}</span>`, false)}
+            ${patientId ? renderTableRow('Patient ID', `<span style="font-family: monospace; font-weight: 700; color: #047857;">${patientId}</span>`, true) : ''}
+            ${renderTableRow('Patient Name', `<strong>${patientName}</strong>`, false)}
+            ${renderTableRow('Phone Number', apptDoc.patientPhone || '-', true)}
+            ${renderTableRow('Status', `<strong style="color: ${badgeColor}; text-transform: uppercase;">${status}</strong>`, false)}
+            ${renderTableRow('Updated At', formatDate(new Date()) + ' ' + formatTime(new Date()), true)}
+          </table>
+        </div>
+      `,
+    });
+
+    if (adminEmail) {
+      results.adminEmailResult = await exports.sendEmail({
+        to: adminEmail,
+        subject: `Appointment ${statusTitle} - ${patientName}${patientId ? ` (${patientId})` : ''}`,
+        html: adminHtml,
+        emailType: 'appointment_admin_status',
+        appointmentId: apptDoc._id,
+      });
+    }
+
+    if (patientEmail && patientEmail.includes('@')) {
+      const userHtml = wrapEmail({
+        subtitle: `Appointment Update: ${statusTitle}`,
+        content: `
+          <div style="font-size: 15px; line-height: 1.6; color: #334155;">
+            <p>Dear <strong>${patientName}</strong>${patientId ? ` (Patient ID: ${patientId})` : ''},</p>
+            <p>Your appointment <strong>${bookingId}</strong> with Dr. Parth Bhargava at MD's Homoeopathy has been updated to <strong style="color: ${badgeColor};">${statusTitle}</strong>.</p>
+            ${status === 'cancelled' ? renderCallout('Your appointment has been cancelled. If this was not requested by you, please reach out to us at +91 7668610031.', 'alert') : ''}
+            <div style="margin-top: 20px; font-size: 13px; color: #64748b;">
+              For any questions or to book another time, feel free to contact us at +91 7668610031 or visit <a href="https://mdshomoeopathy.com">mdshomoeopathy.com</a>.
+            </div>
+          </div>
+        `,
+      });
+
+      results.userEmailResult = await exports.sendEmail({
+        to: patientEmail,
+        subject: `Appointment ${statusTitle} - MD's Homoeopathy`,
+        html: userHtml,
+        emailType: 'appointment_user_status',
+        appointmentId: apptDoc._id,
+      });
+    }
+  } catch (err) {
+    console.error('[sendAppointmentStatusEmail error]:', err.message);
+  }
+  return results;
+};
+
+/**
+ * Send Appointment Rescheduled Email
+ */
+exports.sendAppointmentRescheduleEmail = async (appointment, newSlot, previousSlot, reason) => {
+  const results = { userEmailResult: null, adminEmailResult: null };
+  try {
+    let apptDoc = appointment.toObject ? appointment.toObject() : { ...appointment };
+    const patientName = apptDoc.patientName || 'Patient';
+    const patientId = apptDoc.customerId || (apptDoc.patient && apptDoc.patient.patientId) || '';
+    const bookingId = apptDoc._id ? `#APPT-${String(apptDoc._id).slice(-8).toUpperCase()}` : '';
+    const patientEmail = apptDoc.patientEmail;
+    const adminEmail = process.env.ADMIN_EMAIL || 'drparthbhargava@mdshomoeopathy.com';
+
+    const newDate = newSlot?.startTime ? formatDate(newSlot.startTime) : '-';
+    const newTime = newSlot?.startTime ? formatTime(newSlot.startTime) : '-';
+
+    const adminHtml = wrapEmail({
+      subtitle: 'Appointment Rescheduled',
+      content: `
+        <div style="font-size: 15px; line-height: 1.6; color: #334155;">
+          <p>Appointment <strong>${bookingId}</strong> for <strong>${patientName}</strong> has been rescheduled.</p>
+          <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%" style="border-collapse: collapse; margin: 20px 0; border: 1px solid #e2e8f0; border-radius: 8px;">
+            ${renderTableRow('Booking Reference ID', `<span style="font-family: monospace; font-weight: 700;">${bookingId}</span>`, false)}
+            ${patientId ? renderTableRow('Patient ID', `<span style="font-family: monospace; font-weight: 700; color: #047857;">${patientId}</span>`, true) : ''}
+            ${renderTableRow('Patient Name', `<strong>${patientName}</strong>`, false)}
+            ${renderTableRow('Phone Number', apptDoc.patientPhone || '-', true)}
+            ${renderTableRow('New Date', `<strong>${newDate}</strong>`, false)}
+            ${renderTableRow('New Time Slot', `<strong style="color: #047857;">${newTime}</strong>`, true)}
+            ${reason ? renderTableRow('Reason for Reschedule', reason, false) : ''}
+          </table>
+        </div>
+      `,
+    });
+
+    if (adminEmail) {
+      results.adminEmailResult = await exports.sendEmail({
+        to: adminEmail,
+        subject: `Appointment Rescheduled - ${patientName}${patientId ? ` (${patientId})` : ''}`,
+        html: adminHtml,
+        emailType: 'appointment_admin_rescheduled',
+        appointmentId: apptDoc._id,
+      });
+    }
+
+    if (patientEmail && patientEmail.includes('@')) {
+      const userHtml = wrapEmail({
+        subtitle: 'Appointment Rescheduled',
+        content: `
+          <div style="font-size: 15px; line-height: 1.6; color: #334155;">
+            <p>Dear <strong>${patientName}</strong>${patientId ? ` (Patient ID: ${patientId})` : ''},</p>
+            <p>Your appointment with Dr. Parth Bhargava has been rescheduled to:</p>
+            <div style="background-color: #ecfdf5; border-left: 4px solid #10b981; padding: 14px 18px; border-radius: 6px; margin: 16px 0;">
+              <p style="margin: 0; font-size: 16px; font-weight: 700; color: #047857;">${newDate} at ${newTime}</p>
+            </div>
+            <p>Booking ID: <strong>${bookingId}</strong></p>
+            <p style="font-size: 13px; color: #64748b; margin-top: 20px;">If you need further assistance, please contact us at +91 7668610031.</p>
+          </div>
+        `,
+      });
+
+      results.userEmailResult = await exports.sendEmail({
+        to: patientEmail,
+        subject: `Appointment Rescheduled - MD's Homoeopathy`,
+        html: userHtml,
+        emailType: 'appointment_user_rescheduled',
+        appointmentId: apptDoc._id,
+      });
+    }
+  } catch (err) {
+    console.error('[sendAppointmentRescheduleEmail error]:', err.message);
+  }
   return results;
 };
 
