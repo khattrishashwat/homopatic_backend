@@ -47,6 +47,10 @@ const OrderSchema = new mongoose.Schema({
   tracking_number: { type: String, trim: true },
   courier_name: { type: String, trim: true },
   notes: { type: String },
+  whatsappOptIn: { type: Boolean, default: false },
+  whatsappOptInAt: { type: Date },
+  pendingPaymentWhatsappSentAt: { type: Date, default: null },
+  completedPaymentWhatsappSentAt: { type: Date, default: null },
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 });

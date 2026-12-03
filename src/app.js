@@ -26,6 +26,7 @@ const webReviewRoutes = require('./routes/web/reviewRoutes');
 const webChatRoutes = require('./routes/web/chatRoutes');
 const webFaqRoutes = require('./routes/web/faqRoutes');
 const webCouponRoutes = require('./routes/web/couponWebRoutes');
+const webWhatsappRoutes = require('./routes/web/whatsappRoutes');
 
 // ======================================================
 // Admin Routes
@@ -141,6 +142,8 @@ app.use('/api/web/payments', webPaymentRoutes);
 app.use('/api/web/auth', webAuthRoutes);
 
 app.use('/api/web/contacts', webContactRoutes);
+
+app.use('/api/web/whatsapp', webWhatsappRoutes);
 
 app.use('/api/web/google-reviews', webGoogleReviewsRoutes);
 

@@ -21,6 +21,7 @@ exports.createOrder = async (req, res, next) => {
       paymentId: req.body.paymentId,
       order_status: req.body.order_status,
       payment_status: req.body.payment_status,
+      whatsappOptIn: Boolean(req.body.whatsappOptIn),
     });
     res.status(201).json({
       success: true,

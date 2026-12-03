@@ -368,6 +368,16 @@ exports.processWebhookEvent = async (event, rawSignature = '') => {
                 .then((pop) => emailService.sendOrderEmails(pop || order))
                 .catch((e) => console.error('[Webhook] Order email dispatch error:', e.message));
 
+              // Send customer-only WhatsApp order/payment confirmation (atomic deduplication)
+              try {
+                const { notifyOrderPaymentCompleted } = require('../modules/orders/order.service');
+                if (typeof notifyOrderPaymentCompleted === 'function') {
+                  notifyOrderPaymentCompleted(order._id).catch(() => {});
+                }
+              } catch (waErr) {
+                console.error('[Webhook] Order WhatsApp notification error:', waErr.message);
+              }
+
               console.log(`[Webhook] Order ${order.order_number} successfully marked as completed/processing via webhook.`);
             }
           }
@@ -482,6 +492,14 @@ exports.processWebhookEvent = async (event, rawSignature = '') => {
                 payment_status: 'failed',
                 updated_at: new Date(),
               });
+              try {
+                const { notifyAppointmentCancelled } = require('./appointmentService');
+                if (typeof notifyAppointmentCancelled === 'function') {
+                  notifyAppointmentCancelled(payment.appointment, { isPaidOverride: true }).catch(() => {});
+                }
+              } catch (waErr) {
+                console.error('[Webhook] Refund appointment WhatsApp error:', waErr.message);
+              }
             }
           }
         }
@@ -629,6 +647,14 @@ exports.refundPayment = async (paymentId, reason) => {
         payment_status: 'failed',
         updated_at: new Date(),
       });
+      try {
+        const { notifyAppointmentCancelled } = require('./appointmentService');
+        if (typeof notifyAppointmentCancelled === 'function') {
+          notifyAppointmentCancelled(payment.appointment, { isPaidOverride: true }).catch(() => {});
+        }
+      } catch (waErr) {
+        console.error('[Refund] Appointment WhatsApp error:', waErr.message);
+      }
     }
 
     return { refund, payment };

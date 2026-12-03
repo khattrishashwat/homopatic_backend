@@ -1,12 +1,19 @@
 const cron = require('node-cron');
 const slotService = require('../services/slotService');
 const Appointment = require('../models/Appointment');
+const Order = require('../models/Order');
 const Slot = require('../models/Slot');
 const Payment = require('../models/Payment');
 const paymentService = require('../services/paymentService');
 const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
 const emailService = require('../services/emailService');
+
+const REMINDER_WINDOW_MIN_HOURS = 23;
+const REMINDER_WINDOW_MAX_HOURS = 24.5;
+const REMINDER_CLAIM_STALE_MS = 10 * 60 * 1000;
+const ORDER_PENDING_MIN_AGE_MS = 10 * 60 * 1000;
+const ORDER_PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const releaseAbandonedPendingAppointments = async () => {
   try {
@@ -60,59 +67,192 @@ const releaseAbandonedPendingAppointments = async () => {
 
 const generateWeekendSlots = async () => {
   try {
-    const result = await slotService.generateWeekendSlots();
+    await slotService.generateWeekendSlots();
   } catch (error) {
     console.error('Weekend slot generation failed:', error.message);
   }
 };
 
-const sendAppointmentReminders = async () => {
+/**
+ * Sends 24-hour appointment reminders using a rolling UTC slot window and atomic MongoDB claim locking.
+ * Safe across restarts, timezones, rescheduled appointments, and multi-instance deployments.
+ */
+const sendAppointmentReminders = async (options = {}) => {
   try {
-    const now = new Date();
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    tomorrow.setHours(0, 0, 0, 0);
-    const tomorrowEnd = new Date(tomorrow);
-    tomorrowEnd.setHours(23, 59, 59, 999);
+    const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+    const windowStart = new Date(nowMs + REMINDER_WINDOW_MIN_HOURS * 60 * 60 * 1000);
+    const windowEnd = new Date(nowMs + REMINDER_WINDOW_MAX_HOURS * 60 * 60 * 1000);
+    const staleClaimCutoff = new Date(nowMs - REMINDER_CLAIM_STALE_MS);
 
-    const appointments = await Appointment.find({ status: 'confirmed' }).populate('slot patient');
-    const reminders = appointments.filter((appointment) => {
-      if (!appointment.slot || !appointment.slot.startTime) return false;
-      const start = new Date(appointment.slot.startTime);
-      return start >= tomorrow && start <= tomorrowEnd;
-    });
+    const matchingSlots = await Slot.find({
+      startTime: { $gte: windowStart, $lte: windowEnd },
+    }).select('_id');
 
-    for (const appointment of reminders) {
-      const recipient = appointment.patient?.name || appointment.patientName || 'patient';
-      const message = `Reminder: You have an appointment scheduled on ${new Date(appointment.slot.startTime).toLocaleString()} (${appointment.consultation_type}).`;
-      await notificationService.createNotification(
-        appointment.user,
-        'Appointment Reminder',
-        message,
-      );
+    if (!matchingSlots.length) {
+      return { checked: 0, sent: 0 };
+    }
 
-      const phone = appointment.patientPhone || appointment.patient?.phone;
-      if (phone) {
-        await whatsappService.sendWhatsAppMessage({
-          to: phone,
-          body: `Hello ${recipient},\n${message}`,
-        });
+    const slotIds = matchingSlots.map((s) => s._id);
+    const candidates = await Appointment.find({
+      status: 'confirmed',
+      slot: { $in: slotIds },
+      reminder24hSentAt: null,
+      $or: [
+        { reminder24hClaimedAt: null },
+        { reminder24hClaimedAt: { $lte: staleClaimCutoff } },
+      ],
+    }).select('_id');
+
+    let sentCount = 0;
+
+    for (const candidate of candidates) {
+      // Atomic single-winner claim across processes
+      const claimed = await Appointment.findOneAndUpdate(
+        {
+          _id: candidate._id,
+          status: 'confirmed',
+          slot: { $in: slotIds },
+          reminder24hSentAt: null,
+          $or: [
+            { reminder24hClaimedAt: null },
+            { reminder24hClaimedAt: { $lte: staleClaimCutoff } },
+          ],
+        },
+        { $set: { reminder24hClaimedAt: new Date(nowMs) } },
+        { new: true }
+      ).populate('slot patient');
+
+      if (!claimed || !claimed.slot?.startTime) continue;
+
+      const recipient = claimed.patient?.name || claimed.patientName || 'patient';
+      const istTimeLabel = new Date(claimed.slot.startTime).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const message = `Reminder: You have an appointment scheduled on ${istTimeLabel} (${claimed.consultation_type}).`;
+
+      // Email + In-App notification (deduplicated separately so WhatsApp retries never duplicate emails)
+      const emailClaimed = await Appointment.findOneAndUpdate(
+        { _id: claimed._id, reminderEmailSentAt: null },
+        { $set: { reminderEmailSentAt: new Date(nowMs) } },
+        { new: true }
+      ).catch(() => null);
+
+      if (emailClaimed) {
+        await notificationService
+          .createNotification(claimed.user, 'Appointment Reminder', message)
+          .catch((err) => console.log('[Scheduler Reminder Notification Error]:', err.message));
+
+        const email = claimed.patientEmail || claimed.patient?.email;
+        if (email) {
+          await emailService
+            .sendAppointmentReminder(claimed, {
+              name: recipient,
+              email,
+              _id: claimed.user,
+            })
+            .catch((err) => console.log('[Scheduler Appointment Reminder Email Error]:', err.message));
+        }
       }
 
-      // Email reminder via Nodemailer
-      const email = appointment.patientEmail || appointment.patient?.email;
-      if (email) {
-        await emailService.sendAppointmentReminder(appointment, {
-          name: recipient,
-          email,
-          _id: appointment.user,
-        }).catch((err) => console.log('[Scheduler Appointment Reminder Email Error]:', err.message));
+      // Customer-only WhatsApp 24-hour reminder
+      const waService = options.whatsappService || whatsappService;
+      const waRes = await waService
+        .sendAppointmentReminder24h(claimed, claimed.slot)
+        .catch((err) => ({ success: false, transientFailure: true, errorMessage: err.message }));
+
+      if (waRes?.transientFailure) {
+        // Release claim without marking reminder24hSentAt so the next tick retries WhatsApp only
+        await Appointment.findByIdAndUpdate(claimed._id, {
+          $set: { reminder24hClaimedAt: null },
+        }).catch(() => {});
+      } else {
+        await Appointment.findByIdAndUpdate(claimed._id, {
+          $set: {
+            reminder24hSentAt: new Date(),
+            reminder24hClaimedAt: null,
+          },
+        }).catch(() => {});
+        if (waRes?.sent) sentCount++;
       }
     }
 
-    console.log(`Appointment reminder scheduler sent ${reminders.length} reminders`);
+    if (sentCount > 0) {
+      console.log(`[Scheduler] 24h WhatsApp reminders sent: ${sentCount}`);
+    }
+    return { checked: candidates.length, sent: sentCount };
   } catch (error) {
     console.error('Appointment reminder scheduler failed:', error.message);
+    return { checked: 0, sent: 0, error: error.message };
+  }
+};
+
+/**
+ * Delayed check for pending product orders (10 min to 24h old) to send customer-only payment pending WhatsApp.
+ * Avoids interrupting customers during active Razorpay checkout.
+ */
+const sendPendingOrderPaymentReminders = async (options = {}) => {
+  try {
+    const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
+    const minAgeCutoff = new Date(nowMs - ORDER_PENDING_MIN_AGE_MS);
+    const maxAgeCutoff = new Date(nowMs - ORDER_PENDING_MAX_AGE_MS);
+
+    const candidates = await Order.find({
+      payment_status: 'pending',
+      order_status: 'pending',
+      pendingPaymentWhatsappSentAt: null,
+      created_at: { $gte: maxAgeCutoff, $lte: minAgeCutoff },
+    })
+      .limit(25)
+      .select('_id');
+
+    let sentCount = 0;
+
+    for (const candidate of candidates) {
+      const claimed = await Order.findOneAndUpdate(
+        {
+          _id: candidate._id,
+          payment_status: 'pending',
+          order_status: 'pending',
+          pendingPaymentWhatsappSentAt: null,
+        },
+        { $set: { pendingPaymentWhatsappSentAt: new Date(nowMs) } },
+        { new: true }
+      );
+
+      if (!claimed) continue;
+
+      // Safety guard: skip if payment was actually captured on Razorpay/Payment record
+      const capturedPayment = await Payment.findOne({
+        $or: [
+          { order: claimed._id, status: 'captured' },
+          ...(claimed.razorpay_order_id ? [{ razorpay_order_id: claimed.razorpay_order_id, status: 'captured' }] : []),
+        ],
+      }).lean();
+
+      if (capturedPayment) {
+        continue;
+      }
+
+      const waService = options.whatsappService || whatsappService;
+      const waRes = await waService
+        .sendOrderPaymentPending(claimed)
+        .catch((err) => ({ success: false, transientFailure: true, errorMessage: err.message }));
+
+      if (waRes?.transientFailure) {
+        await Order.findByIdAndUpdate(claimed._id, {
+          $set: { pendingPaymentWhatsappSentAt: null },
+        }).catch(() => {});
+      } else if (waRes?.sent) {
+        sentCount++;
+      }
+    }
+
+    return { checked: candidates.length, sent: sentCount };
+  } catch (error) {
+    console.error('[Scheduler] Pending order WhatsApp check failed:', error.message);
+    return { checked: 0, sent: 0, error: error.message };
   }
 };
 
@@ -123,13 +263,15 @@ exports.scheduleDailyReports = () => {
 };
 
 exports.scheduleSlotGeneration = () => {
-  // Check and release any abandoned pending online reservations on boot
+  // Check and release abandoned pending reservations and process due reminders safely on boot
   releaseAbandonedPendingAppointments();
   sendAppointmentReminders();
+  sendPendingOrderPaymentReminders();
 
-  // Run abandoned reservation release every 5 minutes
+  // Run abandoned appointment release and delayed pending-order checks every 5 minutes
   cron.schedule('*/5 * * * *', () => {
     releaseAbandonedPendingAppointments();
+    sendPendingOrderPaymentReminders();
   });
 
   // Run payment reconciliation every 10 minutes
@@ -141,10 +283,13 @@ exports.scheduleSlotGeneration = () => {
     }
   });
 
-  // Run daily appointment reminders at midnight
-  cron.schedule('0 0 * * *', () => {
+  // Run rolling 24-hour appointment reminder check every 15 minutes
+  cron.schedule('*/15 * * * *', () => {
     sendAppointmentReminders();
   });
 };
 
 exports.releaseAbandonedPendingAppointments = releaseAbandonedPendingAppointments;
+exports.sendAppointmentReminders = sendAppointmentReminders;
+exports.sendPendingOrderPaymentReminders = sendPendingOrderPaymentReminders;
+exports.generateWeekendSlots = generateWeekendSlots;

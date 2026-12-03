@@ -29,6 +29,7 @@ exports.createAppointment = async (req, res, next) => {
       paymentStatus: req.body.payment_status || req.body.paymentStatus,
       amount: req.body.amount,
       notes: req.body.notes,
+      whatsappOptIn: Boolean(req.body.whatsappOptIn),
     });
 
     const appointment = result.appointment || result;

@@ -35,28 +35,33 @@ const sendBookingNotifications = async (appointment, slot) => {
     }
 
     const resolvedSlot = slot || populatedAppt.slot;
-    const settings = await SiteSettings.findOne().lean().catch(() => null);
 
-    // 1. WhatsApp to Patient
-    if (populatedAppt.patientPhone) {
-      const patientMsg = whatsappService.formatAppointmentMessage(populatedAppt, resolvedSlot);
-      await whatsappService.sendWhatsAppMessage({
-        to: populatedAppt.patientPhone,
-        body: patientMsg,
-      }).catch((e) => console.log('[Notification WhatsApp Patient Error]:', e.message));
+    // 1. Customer-only WhatsApp Confirmation (idempotent claim; never send WhatsApp to Admin)
+    const patientPhone = populatedAppt.patientPhone || populatedAppt.patient?.phone;
+    if (patientPhone && populatedAppt._id) {
+      const claimed = await Appointment.findOneAndUpdate(
+        { _id: populatedAppt._id, confirmationWhatsappSentAt: null },
+        { $set: { confirmationWhatsappSentAt: new Date() } },
+        { new: true }
+      ).catch(() => null);
+
+      if (claimed) {
+        const waRes = await whatsappService
+          .sendAppointmentConfirmation(populatedAppt, resolvedSlot)
+          .catch((e) => {
+            console.log('[Notification WhatsApp Patient Error]:', e.message);
+            return { success: false, transientFailure: true };
+          });
+
+        if (waRes?.transientFailure) {
+          await Appointment.findByIdAndUpdate(populatedAppt._id, {
+            $set: { confirmationWhatsappSentAt: null },
+          }).catch(() => {});
+        }
+      }
     }
 
-    // 2. WhatsApp to Clinic Admin
-    const adminPhone = process.env.ADMIN_WHATSAPP || process.env.WHATSAPP_NUMBER || settings?.social_links?.whatsapp || settings?.phone || '+917668610031';
-    if (adminPhone) {
-      const adminMsg = `🚨 *NEW APPOINTMENT BOOKED*\n\n` + whatsappService.formatAppointmentMessage(populatedAppt, resolvedSlot);
-      await whatsappService.sendWhatsAppMessage({
-        to: adminPhone,
-        body: adminMsg,
-      }).catch((e) => console.log('[Notification WhatsApp Admin Error]:', e.message));
-    }
-
-    // 3. Email to Patient and Clinic Admin via Nodemailer
+    // 2. Email to Patient and Clinic Admin via Nodemailer (unchanged)
     await emailService.sendAppointmentBookingEmails(populatedAppt, resolvedSlot)
       .catch((e) => console.log('[Notification Email Booking Error]:', e.message));
   } catch (error) {
@@ -65,6 +70,45 @@ const sendBookingNotifications = async (appointment, slot) => {
 };
 
 exports.sendBookingNotifications = sendBookingNotifications;
+
+exports.notifyAppointmentCancelled = async (appointmentOrId, options = {}) => {
+  try {
+    const apptId = appointmentOrId?._id || appointmentOrId;
+    if (!apptId) return null;
+
+    const claimed = await Appointment.findOneAndUpdate(
+      { _id: apptId, cancellationWhatsappSentAt: null },
+      { $set: { cancellationWhatsappSentAt: new Date() } },
+      { new: true }
+    ).populate('slot patient');
+
+    if (!claimed) return null;
+
+    const Payment = require('../models/Payment');
+    let isPaid = options.isPaidOverride;
+    if (isPaid === undefined) {
+      const hasPaidRecord = Boolean(claimed.razorpayPaymentId) || Boolean(
+        await Payment.exists({ appointment: claimed._id, status: { $in: ['captured', 'refunded'] } })
+      );
+      isPaid = claimed.payment_status === 'paid' || hasPaidRecord;
+    }
+
+    const waRes = isPaid
+      ? await whatsappService.sendAppointmentCancelledPaid(claimed, claimed.slot)
+      : await whatsappService.sendAppointmentCancelledUnpaid(claimed, claimed.slot);
+
+    if (waRes?.transientFailure) {
+      await Appointment.findByIdAndUpdate(claimed._id, {
+        $set: { cancellationWhatsappSentAt: null },
+      }).catch(() => {});
+    }
+
+    return waRes;
+  } catch (error) {
+    console.error('[notifyAppointmentCancelled error]:', error.message);
+    return null;
+  }
+};
 
 exports.bookAppointment = async (data) => {
   if (!data.name || !data.name.trim()) {
@@ -234,6 +278,14 @@ exports.bookAppointment = async (data) => {
   const patientObjectId = patientDoc ? patientDoc._id : (data.patientId || undefined);
   const officialPatientId = patientDoc ? patientDoc.patientId : (data.customerId || undefined);
 
+  if (data.whatsappOptIn && rawPhone) {
+    await whatsappService.recordWhatsAppConsent({
+      phone: rawPhone,
+      optIn: true,
+      source: 'appointment_form',
+    }).catch((err) => console.warn('[WhatsApp consent record non-fatal]:', err.message));
+  }
+
   const slotDate = slot.startTime ? new Date(slot.startTime) : new Date();
   const slotTimeStr = slot.startTime
     ? new Date(slot.startTime).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit', hour12: true })
@@ -245,6 +297,8 @@ exports.bookAppointment = async (data) => {
     patientName: data.name.trim(),
     patientEmail: data.email ? data.email.trim() : undefined,
     patientPhone: data.phone ? data.phone.trim() : undefined,
+    whatsappOptIn: Boolean(data.whatsappOptIn),
+    whatsappOptInAt: data.whatsappOptIn ? new Date() : undefined,
     slot: slot._id,
     status: 'pending',
     payment_status: 'pending',
@@ -462,12 +516,32 @@ exports.updateAppointmentStatus = async (id, status) => {
     }
   }
 
-  // Dispatch status update notifications to Admin and Patient
+  // Dispatch status update notifications to Admin (email) and Patient (email + WhatsApp)
   if (previousStatus !== status) {
     appointment.populate('slot patient').then((pop) => {
       emailService.sendAppointmentStatusEmail(pop || appointment, status)
         .catch((e) => console.log('[Notification Status Email Error]:', e.message));
     }).catch(() => {});
+
+    if (status === 'cancelled') {
+      exports.notifyAppointmentCancelled(appointment._id).catch(() => {});
+    } else if (status === 'missed') {
+      (async () => {
+        const claimed = await Appointment.findOneAndUpdate(
+          { _id: appointment._id, missedWhatsappSentAt: null },
+          { $set: { missedWhatsappSentAt: new Date() } },
+          { new: true }
+        ).populate('slot patient');
+        if (claimed) {
+          const waRes = await whatsappService.sendAppointmentMissed(claimed, claimed.slot);
+          if (waRes?.transientFailure) {
+            await Appointment.findByIdAndUpdate(claimed._id, {
+              $set: { missedWhatsappSentAt: null },
+            }).catch(() => {});
+          }
+        }
+      })().catch((e) => console.log('[Notification Missed WhatsApp Error]:', e.message));
+    }
   }
 
   return appointment;
@@ -506,6 +580,19 @@ exports.rescheduleAppointment = async (id, newSlotId, reason) => {
   });
   appointment.slot = slot._id;
   appointment.status = 'confirmed';
+  if (slot.startTime) {
+    appointment.appointmentDate = new Date(slot.startTime);
+    appointment.appointmentTime = new Date(slot.startTime).toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+  // Reset 24h reminder flags so rescheduled appointments receive a fresh reminder for the new slot
+  appointment.reminder24hSentAt = null;
+  appointment.reminder24hClaimedAt = null;
+  appointment.reminderEmailSentAt = null;
 
   slot.available = false;
   await slot.save();

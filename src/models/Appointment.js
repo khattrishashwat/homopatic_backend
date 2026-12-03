@@ -62,6 +62,14 @@ const AppointmentSchema = new mongoose.Schema({
   amount: { type: Number },
   reason: { type: String },
   notes: { type: String },
+  whatsappOptIn: { type: Boolean, default: false },
+  whatsappOptInAt: { type: Date },
+  confirmationWhatsappSentAt: { type: Date, default: null },
+  cancellationWhatsappSentAt: { type: Date, default: null },
+  missedWhatsappSentAt: { type: Date, default: null },
+  reminder24hSentAt: { type: Date, default: null },
+  reminder24hClaimedAt: { type: Date, default: null },
+  reminderEmailSentAt: { type: Date, default: null },
   reschedule_history: [
     {
       from_slot: { type: mongoose.Schema.Types.ObjectId, ref: 'Slot' },

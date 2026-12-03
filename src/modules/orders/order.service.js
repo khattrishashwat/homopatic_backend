@@ -4,6 +4,7 @@ const Payment = require('../../models/Payment');
 const couponService = require('../../services/couponService');
 const paymentService = require('../../services/paymentService');
 const emailService = require('../../services/emailService');
+const whatsappService = require('../../services/whatsappService');
 
 const buildOrderNumber = () => `ORD-${Date.now()}`;
 
@@ -84,6 +85,14 @@ exports.createOrder = async (data) => {
     throw error;
   }
 
+  if (data.whatsappOptIn && data.customer_phone) {
+    await whatsappService.recordWhatsAppConsent({
+      phone: data.customer_phone,
+      optIn: true,
+      source: 'checkout_form',
+    }).catch((err) => console.warn('[OrderService] WhatsApp consent record non-fatal:', err.message));
+  }
+
   const order = await Order.create({
     order_number: buildOrderNumber(),
     user: data.userId,
@@ -102,6 +111,8 @@ exports.createOrder = async (data) => {
     customer_phone: data.customer_phone,
     shipping_address: data.shipping_address || {},
     notes: data.notes,
+    whatsappOptIn: Boolean(data.whatsappOptIn),
+    whatsappOptInAt: data.whatsappOptIn ? new Date() : undefined,
     payment: data.paymentId,
     order_status: data.order_status || 'pending',
     payment_status: 'pending',
@@ -191,9 +202,38 @@ exports.verifyOrderPayment = async ({ orderId, razorpay_order_id, razorpay_payme
       .catch((err) => {
         console.error('[OrderService] Online order confirmation email dispatch error:', err.message);
       });
+
+    exports.notifyOrderPaymentCompleted(order._id).catch((err) => {
+      console.error('[OrderService] Online order WhatsApp dispatch error:', err.message);
+    });
   }
 
   return order;
+};
+
+exports.notifyOrderPaymentCompleted = async (orderOrId) => {
+  try {
+    const orderId = orderOrId?._id || orderOrId;
+    if (!orderId) return null;
+
+    const claimed = await Order.findOneAndUpdate(
+      { _id: orderId, completedPaymentWhatsappSentAt: null },
+      { $set: { completedPaymentWhatsappSentAt: new Date() } },
+      { new: true }
+    );
+    if (!claimed) return null;
+
+    const waRes = await whatsappService.sendOrderPaymentCompleted(claimed);
+    if (waRes?.transientFailure) {
+      await Order.findByIdAndUpdate(claimed._id, {
+        $set: { completedPaymentWhatsappSentAt: null },
+      }).catch(() => {});
+    }
+    return waRes;
+  } catch (err) {
+    console.error('[notifyOrderPaymentCompleted error]:', err.message);
+    return null;
+  }
 };
 
 exports.retryOrderPayment = async (orderId) => {
