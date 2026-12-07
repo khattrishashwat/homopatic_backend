@@ -138,8 +138,27 @@ exports.getPricingConfig = async (req, res, next) => {
 
 exports.adminUpdateStatus = async (req, res, next) => {
   try {
-    const appointment = await appointmentService.updateAppointmentStatus(req.params.id, req.body.status);
+    const appointment = await appointmentService.updateAppointmentStatus(
+      req.params.id,
+      req.body.status,
+      { reason: req.body.reason }
+    );
     res.json({ success: true, data: appointment });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.adminCancelAppointment = async (req, res, next) => {
+  try {
+    const appointment = await appointmentService.cancelAppointment(req.params.id, {
+      reason: req.body?.reason,
+    });
+    res.json({
+      success: true,
+      data: appointment,
+      message: 'Appointment cancelled successfully',
+    });
   } catch (error) {
     next(error);
   }

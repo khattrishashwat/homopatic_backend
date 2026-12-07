@@ -26,6 +26,26 @@ const validateConsultationType = (type) => {
   }
 };
 
+const releaseSlotIfUnused = async (appointment) => {
+  if (!appointment?.slot) return;
+  const slotId = appointment.slot._id || appointment.slot;
+  const otherActive = await Appointment.findOne({
+    _id: { $ne: appointment._id },
+    slot: slotId,
+    status: { $in: ['confirmed', 'pending'] },
+  });
+  if (!otherActive) {
+    await Slot.findByIdAndUpdate(slotId, { available: true });
+  }
+};
+
+const shouldKeepClaim = (waRes) => {
+  if (!waRes) return false;
+  if (waRes.sent) return true;
+  if (waRes.transientFailure && waRes.logId && waRes.retryStatus === 'scheduled') return true;
+  return false;
+};
+
 const sendBookingNotifications = async (appointment, slot) => {
   try {
     let populatedAppt = appointment;
@@ -53,7 +73,7 @@ const sendBookingNotifications = async (appointment, slot) => {
             return { success: false, transientFailure: true };
           });
 
-        if (waRes?.transientFailure) {
+        if (!shouldKeepClaim(waRes)) {
           await Appointment.findByIdAndUpdate(populatedAppt._id, {
             $set: { confirmationWhatsappSentAt: null },
           }).catch(() => {});
@@ -90,14 +110,18 @@ exports.notifyAppointmentCancelled = async (appointmentOrId, options = {}) => {
       const hasPaidRecord = Boolean(claimed.razorpayPaymentId) || Boolean(
         await Payment.exists({ appointment: claimed._id, status: { $in: ['captured', 'refunded'] } })
       );
-      isPaid = claimed.payment_status === 'paid' || hasPaidRecord;
+      isPaid = claimed.payment_status === 'paid' || claimed.payment_status === 'refunded' || hasPaidRecord;
     }
 
-    const waRes = isPaid
-      ? await whatsappService.sendAppointmentCancelledPaid(claimed, claimed.slot)
-      : await whatsappService.sendAppointmentCancelledUnpaid(claimed, claimed.slot);
+    const waRes = await (isPaid
+      ? whatsappService.sendAppointmentCancelledPaid(claimed, claimed.slot)
+      : whatsappService.sendAppointmentCancelledUnpaid(claimed, claimed.slot)
+    ).catch((e) => {
+      console.log('[Notification Cancelled WhatsApp Error]:', e.message);
+      return { success: false, transientFailure: true };
+    });
 
-    if (waRes?.transientFailure) {
+    if (!shouldKeepClaim(waRes)) {
       await Appointment.findByIdAndUpdate(claimed._id, {
         $set: { cancellationWhatsappSentAt: null },
       }).catch(() => {});
@@ -487,8 +511,97 @@ exports.getAllAppointments = async (filters = {}) => {
   return Appointment.find(query).sort({ createdAt: -1 }).populate('user slot patient');
 };
 
-exports.updateAppointmentStatus = async (id, status) => {
+exports.cancelAppointment = async (id, options = {}) => {
+  const { reason, isRefund = false, allowIdempotent = false } = options;
+  const appointment = await Appointment.findById(id);
+  if (!appointment) {
+    const error = new Error('Appointment not found');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const previousStatus = appointment.status;
+  const wasAlreadyCancelled = previousStatus === 'cancelled';
+
+  if (!isRefund && !allowIdempotent) {
+    if (previousStatus === 'completed') {
+      const error = new Error('Completed appointments cannot be cancelled');
+      error.statusCode = 400;
+      throw error;
+    }
+    if (wasAlreadyCancelled) {
+      const error = new Error('Appointment is already cancelled');
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  let changed = false;
+  if (!wasAlreadyCancelled) {
+    appointment.status = 'cancelled';
+    changed = true;
+  }
+
+  if (isRefund && appointment.payment_status !== 'refunded') {
+    appointment.payment_status = 'refunded';
+    changed = true;
+  }
+
+  if (reason && String(reason).trim()) {
+    const trimmedReason = String(reason).trim();
+    if (!appointment.reason) {
+      appointment.reason = trimmedReason;
+    } else if (!String(appointment.notes || '').includes(trimmedReason)) {
+      appointment.notes = appointment.notes
+        ? `${appointment.notes}\n[Cancellation]: ${trimmedReason}`
+        : `[Cancellation]: ${trimmedReason}`;
+    }
+    changed = true;
+  }
+
+  if (changed) {
+    await appointment.save();
+  }
+
+  // Always ensure reserved slot is released when cancelled
+  await releaseSlotIfUnused(appointment);
+
+  // Dispatch cancellation email only on first transition into cancelled state
+  if (!wasAlreadyCancelled) {
+    appointment.populate('slot patient').then((pop) => {
+      emailService.sendAppointmentStatusEmail(pop || appointment, 'cancelled')
+        .catch((e) => console.log('[Notification Cancellation Email Error]:', e.message));
+    }).catch(() => {});
+  }
+
+  // Trigger customer-only WhatsApp cancellation notification (idempotent via cancellationWhatsappSentAt)
+  exports.notifyAppointmentCancelled(appointment._id, {
+    isPaidOverride: isRefund ? true : undefined,
+  }).catch(() => {});
+
+  return appointment;
+};
+
+exports.cancelAppointmentFromRefund = async (appointmentId, options = {}) => {
+  if (!appointmentId) return null;
+  const existing = await Appointment.findById(appointmentId);
+  if (!existing) return null;
+  return exports.cancelAppointment(appointmentId, {
+    reason: options.reason || 'Payment refunded',
+    isRefund: true,
+    allowIdempotent: true,
+  });
+};
+
+exports.updateAppointmentStatus = async (id, status, options = {}) => {
   validateAppointmentStatus(status);
+
+  if (status === 'cancelled') {
+    return exports.cancelAppointment(id, {
+      reason: options.reason,
+      allowIdempotent: Boolean(options.allowIdempotent),
+    });
+  }
 
   const appointment = await Appointment.findById(id);
   if (!appointment) {
@@ -501,19 +614,9 @@ exports.updateAppointmentStatus = async (id, status) => {
   appointment.status = status;
   await appointment.save();
 
-  // If status is cancelled or rejected, release the slot for new patient bookings
-  if (['cancelled', 'rejected'].includes(status) && ['pending', 'confirmed'].includes(previousStatus)) {
-    if (appointment.slot) {
-      const slotId = appointment.slot._id || appointment.slot;
-      const otherActive = await Appointment.findOne({
-        _id: { $ne: appointment._id },
-        slot: slotId,
-        status: { $in: ['confirmed', 'pending'] },
-      });
-      if (!otherActive) {
-        await Slot.findByIdAndUpdate(slotId, { available: true });
-      }
-    }
+  // If status is rejected, release the slot for new patient bookings
+  if (status === 'rejected' && ['pending', 'confirmed'].includes(previousStatus)) {
+    await releaseSlotIfUnused(appointment);
   }
 
   // Dispatch status update notifications to Admin (email) and Patient (email + WhatsApp)
@@ -523,9 +626,7 @@ exports.updateAppointmentStatus = async (id, status) => {
         .catch((e) => console.log('[Notification Status Email Error]:', e.message));
     }).catch(() => {});
 
-    if (status === 'cancelled') {
-      exports.notifyAppointmentCancelled(appointment._id).catch(() => {});
-    } else if (status === 'missed') {
+    if (status === 'missed') {
       (async () => {
         const claimed = await Appointment.findOneAndUpdate(
           { _id: appointment._id, missedWhatsappSentAt: null },
@@ -533,8 +634,13 @@ exports.updateAppointmentStatus = async (id, status) => {
           { new: true }
         ).populate('slot patient');
         if (claimed) {
-          const waRes = await whatsappService.sendAppointmentMissed(claimed, claimed.slot);
-          if (waRes?.transientFailure) {
+          const waRes = await whatsappService
+            .sendAppointmentMissed(claimed, claimed.slot)
+            .catch((e) => {
+              console.log('[Notification Missed WhatsApp Error]:', e.message);
+              return { success: false, transientFailure: true };
+            });
+          if (!shouldKeepClaim(waRes)) {
             await Appointment.findByIdAndUpdate(claimed._id, {
               $set: { missedWhatsappSentAt: null },
             }).catch(() => {});
@@ -627,7 +733,7 @@ exports.setConsultationMode = async (id, consultationType) => {
 };
 
 exports.updatePaymentStatus = async (id, paymentStatus) => {
-  const allowed = ['pending', 'paid', 'failed'];
+  const allowed = ['pending', 'paid', 'failed', 'refunded'];
   if (!allowed.includes(paymentStatus)) {
     const error = new Error(`Payment status must be one of: ${allowed.join(', ')}`);
     error.statusCode = 400;

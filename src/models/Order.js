@@ -50,6 +50,7 @@ const OrderSchema = new mongoose.Schema({
   whatsappOptIn: { type: Boolean, default: false },
   whatsappOptInAt: { type: Date },
   pendingPaymentWhatsappSentAt: { type: Date, default: null },
+  pendingPaymentWhatsappFailedAt: { type: Date, default: null },
   completedPaymentWhatsappSentAt: { type: Date, default: null },
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },

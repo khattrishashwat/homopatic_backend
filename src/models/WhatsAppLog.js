@@ -8,12 +8,25 @@ const WhatsAppLogSchema = new mongoose.Schema(
     appointment: { type: mongoose.Schema.Types.ObjectId, ref: 'Appointment', index: true },
     order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', index: true },
     metaMessageId: { type: String, index: true },
+    metaStatus: { type: String },
     status: {
       type: String,
       enum: ['pending', 'sent', 'delivered', 'read', 'failed', 'skipped'],
       default: 'pending',
       index: true,
     },
+    transientFailure: { type: Boolean, default: false },
+    retryCount: { type: Number, default: 0 },
+    maxRetries: { type: Number, default: 3 },
+    retryStatus: {
+      type: String,
+      enum: ['none', 'scheduled', 'exhausted', 'superseded', 'completed'],
+      default: 'none',
+      index: true,
+    },
+    nextRetryAt: { type: Date, default: null, index: true },
+    retryClaimedAt: { type: Date, default: null },
+    contextData: { type: mongoose.Schema.Types.Mixed },
     errorCode: { type: String },
     errorMessage: { type: String },
     payload: { type: mongoose.Schema.Types.Mixed },
@@ -28,5 +41,6 @@ const WhatsAppLogSchema = new mongoose.Schema(
 );
 
 WhatsAppLogSchema.index({ createdAt: -1 });
+WhatsAppLogSchema.index({ status: 1, retryStatus: 1, nextRetryAt: 1 });
 
 module.exports = mongoose.model('WhatsAppLog', WhatsAppLogSchema);

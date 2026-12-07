@@ -114,9 +114,40 @@ exports.createOrder = async (data) => {
     whatsappOptIn: Boolean(data.whatsappOptIn),
     whatsappOptInAt: data.whatsappOptIn ? new Date() : undefined,
     payment: data.paymentId,
-    order_status: data.order_status || 'pending',
-    payment_status: 'pending',
+    order_status: total === 0 ? 'processing' : (data.order_status || 'pending'),
+    payment_status: total === 0 ? 'completed' : 'pending',
   });
+
+  // Zero-total order (e.g. 100% backend-validated discount): skip Razorpay and complete immediately
+  if (total === 0) {
+    if (order.coupon_code) {
+      await couponService.recordCouponUsage({
+        couponId: order.coupon,
+        couponCode: order.coupon_code,
+        orderId: order._id,
+        customerEmail: order.customer_email,
+        customerMobile: order.customer_phone,
+        discountAmount: order.discount,
+      });
+    }
+
+    Order.findById(order._id)
+      .populate('items.product payment user coupon')
+      .then((populatedOrder) => {
+        emailService.sendOrderEmails(populatedOrder || order);
+      })
+      .catch((err) => {
+        console.error('[OrderService] Zero-total order confirmation email dispatch error:', err.message);
+      });
+
+    exports.notifyOrderPaymentCompleted(order._id).catch((err) => {
+      console.error('[OrderService] Zero-total order WhatsApp dispatch error:', err.message);
+    });
+
+    return {
+      order,
+    };
+  }
 
   // Generate Razorpay order for online payment
   if (total > 0) {
@@ -223,8 +254,18 @@ exports.notifyOrderPaymentCompleted = async (orderOrId) => {
     );
     if (!claimed) return null;
 
-    const waRes = await whatsappService.sendOrderPaymentCompleted(claimed);
-    if (waRes?.transientFailure) {
+    const waRes = await whatsappService
+      .sendOrderPaymentCompleted(claimed)
+      .catch((err) => {
+        console.error('[notifyOrderPaymentCompleted dispatch error]:', err.message);
+        return { success: false, transientFailure: true };
+      });
+
+    const keepClaim = Boolean(
+      waRes?.sent || (waRes?.transientFailure && waRes?.logId && waRes?.retryStatus === 'scheduled')
+    );
+
+    if (!keepClaim) {
       await Order.findByIdAndUpdate(claimed._id, {
         $set: { completedPaymentWhatsappSentAt: null },
       }).catch(() => {});

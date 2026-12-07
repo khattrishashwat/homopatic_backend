@@ -6,9 +6,19 @@ function getGraphApiVersion() {
   return version || DEFAULT_GRAPH_API_VERSION;
 }
 
-function getTemplateLanguage() {
+function getTemplateLanguage(eventType) {
+  if (eventType && TEMPLATE_DEFINITIONS[eventType]?.langEnvVar) {
+    const perTemplateLang = (process.env[TEMPLATE_DEFINITIONS[eventType].langEnvVar] || '').trim();
+    if (perTemplateLang) return perTemplateLang;
+  }
   const lang = (process.env.WHATSAPP_TEMPLATE_LANG || DEFAULT_TEMPLATE_LANG).trim();
   return lang || DEFAULT_TEMPLATE_LANG;
+}
+
+function isPlaceholderTemplateName(name) {
+  if (!name || typeof name !== 'string') return true;
+  const trimmed = name.trim();
+  return !trimmed || trimmed.includes('your_') || trimmed.includes('placeholder');
 }
 
 /**
@@ -76,8 +86,10 @@ function resolveConsultationType(appointment) {
 const TEMPLATE_DEFINITIONS = {
   appointment_confirmed: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_CONFIRMED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_CONFIRMED',
     defaultName: 'mdh_appointment_confirmed',
     category: 'UTILITY',
+    expectedParamCount: 5,
     description: '1. Appointment – Patient confirmation',
     buildParams: ({ appointment, slot }) => {
       const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
@@ -92,16 +104,20 @@ const TEMPLATE_DEFINITIONS = {
   },
   contact_acknowledgement: {
     envVar: 'WHATSAPP_TPL_CONTACT_ACK',
+    langEnvVar: 'WHATSAPP_TPL_LANG_CONTACT_ACK',
     defaultName: 'mdh_contact_acknowledgement',
     category: 'UTILITY',
+    expectedParamCount: 1,
     description: '2. Contact Form – User acknowledgement',
     buildParams: ({ name }) => [sanitizeParam(name, 'Visitor')],
   },
   order_confirmed: {
     envVar: 'WHATSAPP_TPL_ORDER_CONFIRMED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_ORDER_CONFIRMED',
     defaultName: 'mdh_order_confirmed',
     category: 'UTILITY',
-    description: '3. Product Order – Customer confirmation',
+    expectedParamCount: 3,
+    description: '3. Product Order – Customer confirmation (reserved; consolidated into order_payment_completed)',
     buildParams: ({ order }) => [
       sanitizeParam(order?.customer_name, 'Customer'),
       sanitizeParam(order?.order_number || String(order?._id || 'ORDER')),
@@ -110,8 +126,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   appointment_cancelled_paid: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_CANCELLED_PAID',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_PAID',
     defaultName: 'mdh_appointment_cancelled_paid',
     category: 'UTILITY',
+    expectedParamCount: 5,
     description: '4. Appointment Cancellation – Paid/Refunded',
     buildParams: ({ appointment, slot }) => {
       const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
@@ -127,8 +145,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   appointment_cancelled_unpaid: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_CANCELLED_UNPAID',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_UNPAID',
     defaultName: 'mdh_appointment_cancelled_unpaid',
     category: 'UTILITY',
+    expectedParamCount: 4,
     description: '5. Appointment Cancellation – Unpaid',
     buildParams: ({ appointment, slot }) => {
       const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
@@ -142,8 +162,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   appointment_missed: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_MISSED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_MISSED',
     defaultName: 'mdh_appointment_missed',
     category: 'UTILITY',
+    expectedParamCount: 4,
     description: '6. Missed Appointment – Patient',
     buildParams: ({ appointment, slot }) => {
       const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
@@ -157,8 +179,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   order_payment_pending: {
     envVar: 'WHATSAPP_TPL_ORDER_PAYMENT_PENDING',
+    langEnvVar: 'WHATSAPP_TPL_LANG_ORDER_PAYMENT_PENDING',
     defaultName: 'mdh_order_payment_pending',
     category: 'UTILITY',
+    expectedParamCount: 3,
     description: '7. Product Order – Payment Pending',
     buildParams: ({ order }) => [
       sanitizeParam(order?.customer_name, 'Customer'),
@@ -168,8 +192,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   order_payment_completed: {
     envVar: 'WHATSAPP_TPL_ORDER_PAYMENT_COMPLETED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_ORDER_PAYMENT_COMPLETED',
     defaultName: 'mdh_order_payment_completed',
     category: 'UTILITY',
+    expectedParamCount: 3,
     description: '8. Product Order – Payment Completed (consolidated confirmation)',
     buildParams: ({ order }) => [
       sanitizeParam(order?.customer_name, 'Customer'),
@@ -179,8 +205,10 @@ const TEMPLATE_DEFINITIONS = {
   },
   appointment_reminder_24h: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_REMINDER_24H',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_REMINDER_24H',
     defaultName: 'mdh_appointment_reminder_24h',
     category: 'UTILITY',
+    expectedParamCount: 5,
     description: '9. Appointment Reminder – 24 hours before',
     buildParams: ({ appointment, slot }) => {
       const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
@@ -195,19 +223,79 @@ const TEMPLATE_DEFINITIONS = {
   },
 };
 
+function getTemplateName(eventType) {
+  const def = TEMPLATE_DEFINITIONS[eventType];
+  if (!def) {
+    throw new Error(`Unknown WhatsApp template eventType: ${eventType}`);
+  }
+  const configured = process.env[def.envVar];
+  const raw = configured !== undefined ? String(configured).trim() : def.defaultName;
+  return raw;
+}
+
+function validateTemplateConfig(eventType) {
+  const def = TEMPLATE_DEFINITIONS[eventType];
+  if (!def) {
+    return { valid: false, reason: 'unknown_template_event', message: `Unknown WhatsApp template eventType: ${eventType}` };
+  }
+
+  const templateName = getTemplateName(eventType);
+  if (isPlaceholderTemplateName(templateName)) {
+    return {
+      valid: false,
+      reason: 'missing_template_name',
+      message: `Missing or invalid WhatsApp template name for ${eventType} (${def.envVar})`,
+    };
+  }
+
+  const languageCode = getTemplateLanguage(eventType);
+  if (!languageCode) {
+    return {
+      valid: false,
+      reason: 'missing_template_language',
+      message: `Missing WhatsApp template language for ${eventType}`,
+    };
+  }
+
+  return {
+    valid: true,
+    eventType,
+    templateName,
+    languageCode,
+    expectedParamCount: def.expectedParamCount,
+  };
+}
+
+function validateAllTemplateConfigs() {
+  return Object.keys(TEMPLATE_DEFINITIONS).map((eventType) => validateTemplateConfig(eventType));
+}
+
 function resolveTemplate(eventType, context = {}) {
   const def = TEMPLATE_DEFINITIONS[eventType];
   if (!def) {
     throw new Error(`Unknown WhatsApp template eventType: ${eventType}`);
   }
-  const templateName = (process.env[def.envVar] || def.defaultName).trim();
-  const languageCode = getTemplateLanguage();
+
+  const configCheck = validateTemplateConfig(eventType);
+  if (!configCheck.valid) {
+    const err = new Error(configCheck.message);
+    err.code = configCheck.reason;
+    throw err;
+  }
+
   const bodyParameters = def.buildParams(context);
+  if (!Array.isArray(bodyParameters) || bodyParameters.length !== def.expectedParamCount) {
+    const err = new Error(
+      `Template ${eventType} expected ${def.expectedParamCount} parameters, got ${Array.isArray(bodyParameters) ? bodyParameters.length : 0}`
+    );
+    err.code = 'invalid_template_param_count';
+    throw err;
+  }
 
   return {
     eventType,
-    templateName,
-    languageCode,
+    templateName: configCheck.templateName,
+    languageCode: configCheck.languageCode,
     bodyParameters,
     components: [
       {
@@ -224,6 +312,9 @@ module.exports = {
   TEMPLATE_DEFINITIONS,
   getGraphApiVersion,
   getTemplateLanguage,
+  getTemplateName,
+  validateTemplateConfig,
+  validateAllTemplateConfigs,
   sanitizeParam,
   formatISTDate,
   formatISTTime,

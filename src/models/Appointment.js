@@ -19,7 +19,7 @@ const AppointmentSchema = new mongoose.Schema({
   },
   payment_status: {
     type: String,
-    enum: ['pending', 'paid', 'failed'],
+    enum: ['pending', 'paid', 'failed', 'refunded'],
     default: 'pending',
   },
   paymentMethod: {
@@ -69,6 +69,7 @@ const AppointmentSchema = new mongoose.Schema({
   missedWhatsappSentAt: { type: Date, default: null },
   reminder24hSentAt: { type: Date, default: null },
   reminder24hClaimedAt: { type: Date, default: null },
+  reminder24hFailedAt: { type: Date, default: null },
   reminderEmailSentAt: { type: Date, default: null },
   reschedule_history: [
     {

@@ -6,7 +6,7 @@ const WebhookEventSchema = new mongoose.Schema({
   entity_id: { type: String, index: true },
   status: {
     type: String,
-    enum: ['processed', 'ignored', 'failed'],
+    enum: ['processing', 'processed', 'ignored', 'failed'],
     default: 'processed',
   },
   message: { type: String },

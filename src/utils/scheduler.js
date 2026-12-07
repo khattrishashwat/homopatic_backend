@@ -9,11 +9,22 @@ const notificationService = require('../services/notificationService');
 const whatsappService = require('../services/whatsappService');
 const emailService = require('../services/emailService');
 
-const REMINDER_WINDOW_MIN_HOURS = 23;
-const REMINDER_WINDOW_MAX_HOURS = 24.5;
+const REMINDER_DEFAULT_HOURS = 24;
 const REMINDER_CLAIM_STALE_MS = 10 * 60 * 1000;
 const ORDER_PENDING_MIN_AGE_MS = 10 * 60 * 1000;
 const ORDER_PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+function getReminderConfig() {
+  const enabledRaw = String(process.env.SEND_APPOINTMENT_REMINDERS ?? 'true').trim().toLowerCase();
+  const enabled = enabledRaw !== 'false' && enabledRaw !== '0';
+  const parsedHours = Number(process.env.REMINDER_HOURS_BEFORE);
+  const targetHours = Number.isFinite(parsedHours) && parsedHours > 1 ? parsedHours : REMINDER_DEFAULT_HOURS;
+  return {
+    enabled,
+    minHours: Math.max(0.5, targetHours - 1),
+    maxHours: targetHours + 0.5,
+  };
+}
 
 const releaseAbandonedPendingAppointments = async () => {
   try {
@@ -79,9 +90,14 @@ const generateWeekendSlots = async () => {
  */
 const sendAppointmentReminders = async (options = {}) => {
   try {
+    const reminderCfg = getReminderConfig();
+    if (!reminderCfg.enabled && !options.ignoreEnvToggle) {
+      return { checked: 0, sent: 0, skipped: 'reminders_disabled_by_env' };
+    }
+
     const nowMs = typeof options.nowMs === 'number' ? options.nowMs : Date.now();
-    const windowStart = new Date(nowMs + REMINDER_WINDOW_MIN_HOURS * 60 * 60 * 1000);
-    const windowEnd = new Date(nowMs + REMINDER_WINDOW_MAX_HOURS * 60 * 60 * 1000);
+    const windowStart = new Date(nowMs + reminderCfg.minHours * 60 * 60 * 1000);
+    const windowEnd = new Date(nowMs + reminderCfg.maxHours * 60 * 60 * 1000);
     const staleClaimCutoff = new Date(nowMs - REMINDER_CLAIM_STALE_MS);
 
     const matchingSlots = await Slot.find({
@@ -97,6 +113,7 @@ const sendAppointmentReminders = async (options = {}) => {
       status: 'confirmed',
       slot: { $in: slotIds },
       reminder24hSentAt: null,
+      reminder24hFailedAt: null,
       $or: [
         { reminder24hClaimedAt: null },
         { reminder24hClaimedAt: { $lte: staleClaimCutoff } },
@@ -113,6 +130,7 @@ const sendAppointmentReminders = async (options = {}) => {
           status: 'confirmed',
           slot: { $in: slotIds },
           reminder24hSentAt: null,
+          reminder24hFailedAt: null,
           $or: [
             { reminder24hClaimedAt: null },
             { reminder24hClaimedAt: { $lte: staleClaimCutoff } },
@@ -162,19 +180,27 @@ const sendAppointmentReminders = async (options = {}) => {
         .sendAppointmentReminder24h(claimed, claimed.slot)
         .catch((err) => ({ success: false, transientFailure: true, errorMessage: err.message }));
 
-      if (waRes?.transientFailure) {
-        // Release claim without marking reminder24hSentAt so the next tick retries WhatsApp only
-        await Appointment.findByIdAndUpdate(claimed._id, {
-          $set: { reminder24hClaimedAt: null },
-        }).catch(() => {});
-      } else {
+      if (waRes?.sent) {
         await Appointment.findByIdAndUpdate(claimed._id, {
           $set: {
             reminder24hSentAt: new Date(),
             reminder24hClaimedAt: null,
           },
         }).catch(() => {});
-        if (waRes?.sent) sentCount++;
+        sentCount++;
+      } else if (waRes?.releaseClaim || waRes?.transientFailure) {
+        // Release claim without marking reminder24hSentAt so future ticks retry when enabled/healthy
+        await Appointment.findByIdAndUpdate(claimed._id, {
+          $set: { reminder24hClaimedAt: null },
+        }).catch(() => {});
+      } else {
+        // Permanent failure or permanent customer-level skip (no consent / opted out / invalid phone)
+        await Appointment.findByIdAndUpdate(claimed._id, {
+          $set: {
+            reminder24hFailedAt: new Date(),
+            reminder24hClaimedAt: null,
+          },
+        }).catch(() => {});
       }
     }
 
@@ -190,7 +216,7 @@ const sendAppointmentReminders = async (options = {}) => {
 
 /**
  * Delayed check for pending product orders (10 min to 24h old) to send customer-only payment pending WhatsApp.
- * Avoids interrupting customers during active Razorpay checkout.
+ * Excludes zero-total orders and avoids interrupting customers during active Razorpay checkout.
  */
 const sendPendingOrderPaymentReminders = async (options = {}) => {
   try {
@@ -201,7 +227,9 @@ const sendPendingOrderPaymentReminders = async (options = {}) => {
     const candidates = await Order.find({
       payment_status: 'pending',
       order_status: 'pending',
+      total: { $gt: 0 },
       pendingPaymentWhatsappSentAt: null,
+      pendingPaymentWhatsappFailedAt: null,
       created_at: { $gte: maxAgeCutoff, $lte: minAgeCutoff },
     })
       .limit(25)
@@ -215,7 +243,9 @@ const sendPendingOrderPaymentReminders = async (options = {}) => {
           _id: candidate._id,
           payment_status: 'pending',
           order_status: 'pending',
+          total: { $gt: 0 },
           pendingPaymentWhatsappSentAt: null,
+          pendingPaymentWhatsappFailedAt: null,
         },
         { $set: { pendingPaymentWhatsappSentAt: new Date(nowMs) } },
         { new: true }
@@ -232,6 +262,9 @@ const sendPendingOrderPaymentReminders = async (options = {}) => {
       }).lean();
 
       if (capturedPayment) {
+        await Order.findByIdAndUpdate(claimed._id, {
+          $set: { pendingPaymentWhatsappSentAt: null },
+        }).catch(() => {});
         continue;
       }
 
@@ -240,12 +273,19 @@ const sendPendingOrderPaymentReminders = async (options = {}) => {
         .sendOrderPaymentPending(claimed)
         .catch((err) => ({ success: false, transientFailure: true, errorMessage: err.message }));
 
-      if (waRes?.transientFailure) {
+      if (waRes?.sent) {
+        sentCount++;
+      } else if (waRes?.releaseClaim || waRes?.transientFailure) {
         await Order.findByIdAndUpdate(claimed._id, {
           $set: { pendingPaymentWhatsappSentAt: null },
         }).catch(() => {});
-      } else if (waRes?.sent) {
-        sentCount++;
+      } else {
+        await Order.findByIdAndUpdate(claimed._id, {
+          $set: {
+            pendingPaymentWhatsappSentAt: null,
+            pendingPaymentWhatsappFailedAt: new Date(),
+          },
+        }).catch(() => {});
       }
     }
 
@@ -256,6 +296,16 @@ const sendPendingOrderPaymentReminders = async (options = {}) => {
   }
 };
 
+const sendWhatsAppRetries = async (options = {}) => {
+  try {
+    const waService = options.whatsappService || whatsappService;
+    return await waService.processPendingRetries(options);
+  } catch (error) {
+    console.error('[Scheduler] WhatsApp retry processor failed:', error.message);
+    return { checked: 0, retried: 0, sent: 0, superseded: 0, error: error.message };
+  }
+};
+
 exports.scheduleDailyReports = () => {
   cron.schedule('0 0 * * *', () => {
     console.log('Running daily report scheduler');
@@ -263,10 +313,16 @@ exports.scheduleDailyReports = () => {
 };
 
 exports.scheduleSlotGeneration = () => {
-  // Check and release abandoned pending reservations and process due reminders safely on boot
+  // Check and release abandoned pending reservations and process due reminders/retries safely on boot
   releaseAbandonedPendingAppointments();
   sendAppointmentReminders();
   sendPendingOrderPaymentReminders();
+  sendWhatsAppRetries();
+
+  // Process scheduled WhatsApp transient-failure retries every 2 minutes
+  cron.schedule('*/2 * * * *', () => {
+    sendWhatsAppRetries();
+  });
 
   // Run abandoned appointment release and delayed pending-order checks every 5 minutes
   cron.schedule('*/5 * * * *', () => {
@@ -292,4 +348,6 @@ exports.scheduleSlotGeneration = () => {
 exports.releaseAbandonedPendingAppointments = releaseAbandonedPendingAppointments;
 exports.sendAppointmentReminders = sendAppointmentReminders;
 exports.sendPendingOrderPaymentReminders = sendPendingOrderPaymentReminders;
+exports.sendWhatsAppRetries = sendWhatsAppRetries;
+exports.getReminderConfig = getReminderConfig;
 exports.generateWeekendSlots = generateWeekendSlots;

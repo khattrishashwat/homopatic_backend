@@ -84,9 +84,9 @@ exports.validateConsultationType = (type) => {
 };
 
 exports.validatePaymentStatus = (status) => {
-  const allowed = ['pending', 'paid', 'failed'];
+  const allowed = ['pending', 'paid', 'failed', 'refunded'];
   if (!allowed.includes(status)) {
-    const error = new Error('Payment status must be pending, paid, or failed');
+    const error = new Error('Payment status must be pending, paid, failed, or refunded');
     error.statusCode = 400;
     throw error;
   }

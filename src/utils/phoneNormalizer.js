@@ -48,7 +48,8 @@ function normalizeWhatsAppPhone(rawPhone, defaultCountryCode = process.env.WHATS
     return { valid: false, normalized: null, reason: 'missing_country_code' };
   }
 
-  if (/^(\d)\1+$/.test(digits)) {
+  const localDigits = digits.startsWith(cc) && digits.length > cc.length ? digits.slice(cc.length) : digits;
+  if (/^(\d)\1+$/.test(digits) || /^(\d)\1+$/.test(localDigits)) {
     return { valid: false, normalized: null, reason: 'repeated_digits' };
   }
 

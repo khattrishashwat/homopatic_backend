@@ -1,181 +1,201 @@
 # Meta WhatsApp Cloud API Deployment & Operations Guide
 
-> **Scope:** MD's Homoeopathy Clinic Backend (`backend/`) — Customer-only transactional WhatsApp notifications via Meta WhatsApp Cloud API. Admin WhatsApp notifications are intentionally disabled.
+> **Scope:** MD's Homoeopathy Clinic Backend (`backend/`), Website (`homopathic/`), and Admin Panel (`admin-panel/`).
+> **Policy:** WhatsApp Cloud API notifications are sent **only to customers/patients**. Admin notifications continue exclusively via Nodemailer email and Admin Panel in-app notifications.
 
 ---
 
-## 1. Files Created & Modified
+## 1. Required Environment Variables (Placeholders Only)
 
-### Backend Files Created
-- `backend/src/models/WhatsAppLog.js` — Audit trail for outbound Meta Cloud API messages (`pending`, `sent`, `delivered`, `read`, `failed`, `skipped`).
-- `backend/src/models/WhatsAppConsent.js` — Explicit WhatsApp opt-in / opt-out store keyed by E.164 phone digits (`91XXXXXXXXXX`).
-- `backend/src/utils/phoneNormalizer.js` — Normalizes Indian 10-digit, `0`-prefixed, and `+91` numbers into Meta E.164 digits (`919876543210`).
-- `backend/src/services/whatsappTemplates.js` — Centralized Meta template names, language code, IST (`Asia/Kolkata`) formatting, and ordered parameter builders.
-- `backend/src/controllers/web/whatsappWebhookController.js` — Handles Meta `GET /webhook` challenge verification and `POST /webhook` HMAC-SHA256 (`X-Hub-Signature-256`) status updates & `STOP`/`START` consent handling.
-- `backend/src/routes/web/whatsappRoutes.js` — Mounts `/webhook` GET & POST handlers.
-- `backend/tests/whatsapp.test.js` — Automated unit/integration tests with mocked Meta API & models.
-- `backend/WHATSAPP_DEPLOYMENT.md` — This deployment & operations guide.
-
-### Backend Files Modified
-- `backend/src/app.js` — Mounts `/api/web/whatsapp` before SPA fallbacks (reusing `req.rawBody` from global `express.json({ verify })` without affecting Razorpay `/api/web/payments/webhook`).
-- `backend/src/services/whatsappService.js` — Upgraded to Meta Graph API `type: "template"` requests using Node built-in `fetch`, `AbortController` timeouts, `WhatsAppConsent` checks, `SiteSettings.notification_settings.enable_whatsapp`, and `WhatsAppLog` persistence.
-- `backend/src/models/Appointment.js` — Added `whatsappOptIn`, `whatsappOptInAt`, `confirmationWhatsappSentAt`, `cancellationWhatsappSentAt`, `missedWhatsappSentAt`, `reminder24hSentAt`, `reminder24hClaimedAt`, and `reminderEmailSentAt`.
-- `backend/src/models/Order.js` — Added `whatsappOptIn`, `whatsappOptInAt`, `pendingPaymentWhatsappSentAt`, and `completedPaymentWhatsappSentAt`.
-- `backend/src/models/Patient.js` — Added `whatsappOptIn`, `whatsappOptOut`, `whatsappOptInAt`, and `whatsappOptOutAt`.
-- `backend/src/modules/appointments/appointment.controller.js` — Forwards `whatsappOptIn` from booking payload.
-- `backend/src/services/appointmentService.js` — Removed Admin WhatsApp dispatch, wired idempotent customer-only confirmation, paid/unpaid cancellation, missed appointment alerts, and reset reminder flags on reschedule.
-- `backend/src/controllers/user/contactController.js` — Records `whatsappOptIn` and dispatches customer-only contact acknowledgement asynchronously.
-- `backend/src/modules/orders/order.controller.js` — Forwards `whatsappOptIn` from order payload.
-- `backend/src/modules/orders/order.service.js` — Stores `whatsappOptIn` and triggers atomic `notifyOrderPaymentCompleted()` on verified payment.
-- `backend/src/services/paymentService.js` — Triggers atomic `notifyOrderPaymentCompleted()` on Razorpay `payment.captured`/`order.paid` webhook and `notifyAppointmentCancelled(..., { isPaidOverride: true })` on refunds.
-- `backend/src/utils/scheduler.js` — Replaced daily-midnight reminder with a rolling 24h IST-aware check (`*/15 * * * *`) using atomic multi-process locking, plus delayed pending-order payment reminder (`*/5 * * * *`, 10 min–24h window).
-
-### Website Frontend Files Modified (Consent Capture)
-- `homopathic/src/services/api.ts` — Added optional `whatsappOptIn?: boolean` to `ContactPayload`, `AppointmentPayload`, and `OrderPayload`.
-- `homopathic/src/lib/order-store.ts` — Added optional `whatsappOptIn?: boolean` to `CheckoutDraft.customer`.
-- `homopathic/src/routes/contact.tsx` — Added explicit unchecked-by-default WhatsApp opt-in checkbox.
-- `homopathic/src/routes/appointment.tsx` — Added explicit unchecked-by-default WhatsApp opt-in checkbox in Step 4.
-- `homopathic/src/routes/checkout.tsx` & `homopathic/src/routes/payment.tsx` — Added explicit unchecked-by-default WhatsApp opt-in checkbox and forwarded it on order creation.
-
----
-
-## 2. Required Environment Variables (Names Only)
-
-Add these to your EC2 `backend/.env` (never commit `.env` to Git):
+Never commit `.env` or real credentials to Git. Configure these variables in EC2 `backend/.env`:
 
 ```env
-WHATSAPP_ENABLED
-WHATSAPP_PHONE_NUMBER_ID
-WHATSAPP_BUSINESS_ACCOUNT_ID
-WHATSAPP_ACCESS_TOKEN
-WHATSAPP_VERIFY_TOKEN
-META_APP_ID
-META_APP_SECRET
-WHATSAPP_GRAPH_API_VERSION
-WHATSAPP_DEFAULT_COUNTRY_CODE
-WHATSAPP_TEMPLATE_LANG
+# Feature flag (keep false until Meta templates are APPROVED)
+WHATSAPP_ENABLED=false
+
+# Meta Cloud API identifiers & credentials
+WHATSAPP_PHONE_NUMBER_ID=<YOUR_META_PHONE_NUMBER_ID>
+WHATSAPP_BUSINESS_ACCOUNT_ID=<YOUR_META_WABA_ID>
+WHATSAPP_ACCESS_TOKEN=<YOUR_SYSTEM_USER_PERMANENT_TOKEN>
+WHATSAPP_VERIFY_TOKEN=<YOUR_RANDOM_WEBHOOK_VERIFY_TOKEN>
+META_APP_ID=<YOUR_META_APP_ID>
+META_APP_SECRET=<YOUR_META_APP_SECRET>
+
+# API & formatting defaults
+WHATSAPP_GRAPH_API_VERSION=v21.0
+WHATSAPP_DEFAULT_COUNTRY_CODE=91
+WHATSAPP_TEMPLATE_LANG=en_US
+
+# Reminder scheduler controls
+SEND_APPOINTMENT_REMINDERS=true
+REMINDER_HOURS_BEFORE=24
 ```
 
-Optional template name overrides (if your Meta template names differ from defaults):
+### Template Name & Per-Template Language Overrides
+Each event resolves its template name from `WHATSAPP_TPL_*` (defaulting to `mdh_*`) and its language code from `WHATSAPP_TPL_LANG_*` (falling back to `WHATSAPP_TEMPLATE_LANG`, then `en`):
 
 ```env
-WHATSAPP_TPL_APPOINTMENT_CONFIRMED
-WHATSAPP_TPL_CONTACT_ACK
-WHATSAPP_TPL_ORDER_CONFIRMED
-WHATSAPP_TPL_APPOINTMENT_CANCELLED_PAID
-WHATSAPP_TPL_APPOINTMENT_CANCELLED_UNPAID
-WHATSAPP_TPL_APPOINTMENT_MISSED
-WHATSAPP_TPL_ORDER_PAYMENT_PENDING
-WHATSAPP_TPL_ORDER_PAYMENT_COMPLETED
-WHATSAPP_TPL_APPOINTMENT_REMINDER_24H
+WHATSAPP_TPL_APPOINTMENT_CONFIRMED=mdh_appointment_confirmed
+WHATSAPP_TPL_LANG_APPOINTMENT_CONFIRMED=en_US
+
+WHATSAPP_TPL_CONTACT_ACK=mdh_contact_acknowledgement
+WHATSAPP_TPL_LANG_CONTACT_ACK=en_US
+
+WHATSAPP_TPL_APPOINTMENT_CANCELLED_PAID=mdh_appointment_cancelled_paid
+WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_PAID=en_US
+
+WHATSAPP_TPL_APPOINTMENT_CANCELLED_UNPAID=mdh_appointment_cancelled_unpaid
+WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_UNPAID=en_US
+
+WHATSAPP_TPL_APPOINTMENT_MISSED=mdh_appointment_missed
+WHATSAPP_TPL_LANG_APPOINTMENT_MISSED=en_US
+
+WHATSAPP_TPL_ORDER_PAYMENT_PENDING=mdh_order_payment_pending
+WHATSAPP_TPL_LANG_ORDER_PAYMENT_PENDING=en_US
+
+WHATSAPP_TPL_ORDER_PAYMENT_COMPLETED=mdh_order_payment_completed
+WHATSAPP_TPL_LANG_ORDER_PAYMENT_COMPLETED=en_US
+
+WHATSAPP_TPL_APPOINTMENT_REMINDER_24H=mdh_appointment_reminder_24h
+WHATSAPP_TPL_LANG_APPOINTMENT_REMINDER_24H=en_US
+
+# Reserved (no active caller; consolidated into order_payment_completed)
+WHATSAPP_TPL_ORDER_CONFIRMED=mdh_order_confirmed
+WHATSAPP_TPL_LANG_ORDER_CONFIRMED=en_US
 ```
 
-Recommended initial non-secret configuration values:
-- `WHATSAPP_ENABLED=false` (set to `true` only after Meta templates are approved and verified)
-- `WHATSAPP_GRAPH_API_VERSION=v21.0`
-- `WHATSAPP_DEFAULT_COUNTRY_CODE=91`
-- `WHATSAPP_TEMPLATE_LANG=en`
+---
+
+## 2. Meta System User Token, Phone Number ID & WABA ID
+
+- **Phone Number ID (`WHATSAPP_PHONE_NUMBER_ID`):** Identifies the sender phone number used in `POST https://graph.facebook.com/<version>/<PHONE_NUMBER_ID>/messages`.
+- **WhatsApp Business Account ID (`WHATSAPP_BUSINESS_ACCOUNT_ID`):** Identifies the WABA owning the message templates in Meta WhatsApp Manager.
+- **System User Token (`WHATSAPP_ACCESS_TOKEN`):** Generate a permanent **System User** token in Meta Business Settings with `whatsapp_business_messaging` and `whatsapp_business_management` permissions assigned to your WhatsApp Business Account. Never use temporary 24-hour user tokens in production.
+- **Meta App Secret (`META_APP_SECRET`):** Found under **Meta App Dashboard → App Settings → Basic**. Used by `whatsappWebhookController.js` to validate `X-Hub-Signature-256` on incoming webhook `POST` requests.
 
 ---
 
-## 3. Meta WhatsApp Manager Templates to Create & Approve (Utility Category)
+## 3. Template Creation & Manual Approval in Meta WhatsApp Manager
 
-Create these **Utility** templates in Meta WhatsApp Manager before setting `WHATSAPP_ENABLED=true`. Parameter order (`{{1}}`, `{{2}}`, ...) must match exactly:
+> **Important:** Template creation and approval **must be completed manually in Meta WhatsApp Manager** under your configured WABA before setting `WHATSAPP_ENABLED=true`. Never substitute `3p_direct_integration_test_template` for production business notifications unless its body parameter count and wording match.
 
-| Event | Env Var / Default Name | Parameters (`{{1}}..{{n}}`) |
-|---|---|---|
-| 1. Appointment – Patient | `mdh_appointment_confirmed` | `{{1}}` Patient Name, `{{2}}` Booking ID (`#APPT-...`), `{{3}}` Mode (`Online Consultation` / `Clinic Visit`), `{{4}}` Date (IST), `{{5}}` Time (IST) |
-| 2. Contact Form – User | `mdh_contact_acknowledgement` | `{{1}}` Visitor Name |
-| 3 & 8. Order / Payment Completed *(consolidated)* | `mdh_order_payment_completed` | `{{1}}` Customer Name, `{{2}}` Order Number (`ORD-...`), `{{3}}` Amount (`Rs. ...`) |
-| 4. Appointment Cancellation – Paid | `mdh_appointment_cancelled_paid` | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date, `{{4}}` Time, `{{5}}` Amount |
-| 5. Appointment Cancellation – Unpaid | `mdh_appointment_cancelled_unpaid` | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date, `{{4}}` Time |
-| 6. Missed Appointment | `mdh_appointment_missed` | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date, `{{4}}` Time |
-| 7. Product Order – Payment Pending | `mdh_order_payment_pending` | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount |
-| 9. Appointment Reminder – 24h | `mdh_appointment_reminder_24h` | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Mode, `{{4}}` Date, `{{5}}` Time |
+Create the following **Utility** templates with exact ordered positional variables (`{{1}}..{{n}}`) and matching language codes:
 
-*(Note: `mdh_order_confirmed` is also registered in `whatsappTemplates.js` for optional future fulfillment/dispatch notifications without duplicating payment-completion messages.)*
-
----
-
-## 4. Deploying / Restarting the EC2 Backend
-
-The repository includes `backend/package.json` (`"start": "node server.js"`), `backend/Dockerfile`, and `backend/docker-compose.yml` (service `api` on port `5000`). No PM2 or Nginx configuration file is committed in the repository, so inspect which process manager is active on your EC2 host first:
-
-1. **Pull latest code & build frontend (if serving `homopathic/dist` from Express):**
-   ```bash
-   cd /path/to/Health/homopathic && npm ci && npm run build
-   cd /path/to/Health/backend && npm ci --omit=dev
-   ```
-2. **Update `backend/.env`** with the variables listed in Section 2.
-3. **Restart using whichever runtime your EC2 instance uses:**
-   - **If running via Docker Compose (`backend/docker-compose.yml`):**
-     ```bash
-     cd /path/to/Health/backend
-     docker compose up -d --build api
-     docker compose logs -f api
-     ```
-   - **If running via PM2 on EC2:**
-     Check the process name first with `pm2 list`, then restart it:
-     ```bash
-     pm2 list
-     pm2 restart <your-api-process-name> --update-env
-     pm2 logs <your-api-process-name>
-     ```
+| Event Key | Env Var / Default Name | Lang Env Var | Vars | Exact Variable Order (`{{1}}..{{n}}`) |
+|---|---|---|---|---|
+| `appointment_confirmed` | `mdh_appointment_confirmed` | `WHATSAPP_TPL_LANG_APPOINTMENT_CONFIRMED` | 5 | `{{1}}` Patient Name, `{{2}}` Booking ID (`#APPT-...`), `{{3}}` Mode (`Online Consultation` / `Clinic Visit`), `{{4}}` Date (IST), `{{5}}` Time (IST) |
+| `contact_acknowledgement` | `mdh_contact_acknowledgement` | `WHATSAPP_TPL_LANG_CONTACT_ACK` | 1 | `{{1}}` Visitor Name |
+| `appointment_cancelled_paid` | `mdh_appointment_cancelled_paid` | `WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_PAID` | 5 | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date (IST), `{{4}}` Time (IST), `{{5}}` Amount (`Rs. ...`) |
+| `appointment_cancelled_unpaid` | `mdh_appointment_cancelled_unpaid` | `WHATSAPP_TPL_LANG_APPOINTMENT_CANCELLED_UNPAID` | 4 | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date (IST), `{{4}}` Time (IST) |
+| `appointment_missed` | `mdh_appointment_missed` | `WHATSAPP_TPL_LANG_APPOINTMENT_MISSED` | 4 | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Date (IST), `{{4}}` Time (IST) |
+| `order_payment_pending` | `mdh_order_payment_pending` | `WHATSAPP_TPL_LANG_ORDER_PAYMENT_PENDING` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
+| `order_payment_completed` | `mdh_order_payment_completed` | `WHATSAPP_TPL_LANG_ORDER_PAYMENT_COMPLETED` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
+| `appointment_reminder_24h` | `mdh_appointment_reminder_24h` | `WHATSAPP_TPL_LANG_APPOINTMENT_REMINDER_24H` | 5 | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Mode, `{{4}}` Date (IST), `{{5}}` Time (IST) |
+| `order_confirmed` *(unused)* | `mdh_order_confirmed` | `WHATSAPP_TPL_LANG_ORDER_CONFIRMED` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
 
 ---
 
-## 5. Meta Dashboard Webhook Configuration
+## 4. Webhook Configuration (Meta Dashboard & Nginx)
 
 1. Go to **Meta App Dashboard → WhatsApp → Configuration → Webhook**.
 2. Set **Callback URL** to:
    ```text
    https://<your-public-api-domain>/api/web/whatsapp/webhook
    ```
-   *(Must be HTTPS with a valid SSL certificate routed to your Express backend port `5000`.)*
+   Nginx must proxy `/api/web/whatsapp/webhook` to the Node/PM2 backend (`http://127.0.0.1:5000`) over HTTPS with a valid SSL certificate and pass through `X-Hub-Signature-256`.
 3. Set **Verify token** to the exact value of `WHATSAPP_VERIFY_TOKEN` in `backend/.env`.
-4. Leave **Attach a client certificate to Webhook requests** unchecked.
-5. Click **Verify and save**.
-6. Under **Webhook fields**, click **Manage** and subscribe to **`messages`**.
-7. Toggle your Meta App from **Development** to **Live (Published)** when ready for real delivery/read webhooks.
+4. Click **Verify and save** (`GET` returns `200` with `hub.challenge`; invalid token returns `403`).
+5. Under **Webhook fields**, click **Manage** and subscribe to **`messages`**.
+6. Ensure your Meta App is switched to **Live** when accepting real customer delivery/read and `STOP`/`START` webhooks.
+
+### Webhook Behavior & Reliability
+- Signature validation checks `X-Hub-Signature-256` against `req.rawBody` using `META_APP_SECRET` (`401` on mismatch).
+- Malformed payloads return `400`.
+- Events are atomically claimed in `WebhookEvent` (`status: 'processing'` → `'processed'`). Duplicate deliveries are ignored with `200`.
+- Transient database errors mark the event `'failed'` and return `500` (without leaking internal error details) so Meta automatically retries.
 
 ---
 
-## 6. Testing Webhook Endpoints Safely
+## 5. Customer Consent, Opt-In & STOP/START Handling
 
-### Test GET Verification
-```bash
-curl -i "https://<your-public-api-domain>/api/web/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=<YOUR_WHATSAPP_VERIFY_TOKEN>&hub.challenge=123456"
-```
-Expected: `HTTP/2 200` with body `123456`. Wrong token must return `403`.
+- **Opt-in:** All website forms (`appointment.tsx`, `contact.tsx`, `checkout.tsx`) render **unchecked-by-default** WhatsApp consent checkboxes.
+- **Storage:** `WhatsAppConsent` (uniquely keyed by normalized E.164 phone digits, e.g. `919876543210`) is the authoritative source of truth. Flags are mirrored onto `Appointment`, `Order`, and normalized-matched `Patient` records.
+- **Enforcement:** `checkWhatsAppEligibility()` runs on every send and every retry.
+- **STOP / START:**
+  - Incoming webhook messages matching `STOP`, `UNSUBSCRIBE`, `OPTOUT`, `OPT OUT`, `CANCEL WHATSAPP`, or `NO WHATSAPP` set `optedOut: true, optedIn: false` in `WhatsAppConsent` and `Patient`.
+  - Incoming `START`, `UNSTOP`, or `SUBSCRIBE` restores `optedIn: true, optedOut: false`.
+  - Incoming patient messages never trigger automated free-form replies.
 
-### Test POST Signature Rejection & Valid Processing
-- Unsigned / invalid signature test (safe against production):
+---
+
+## 6. Scheduler & Retry Lifecycle
+
+Managed by `backend/src/utils/scheduler.js`:
+
+| Schedule | Job | Behavior |
+|---|---|---|
+| Boot + `*/2 * * * *` | `sendWhatsAppRetries` | Retries `WhatsAppLog` rows with `retryStatus: 'scheduled'` (`429`, `5xx`, timeout, network error). Backoff: **2m → 10m → 30m** (max 3 attempts). Re-checks consent (`opted_out` → `superseded`) and entity validity (cancelled/deleted/past → `superseded`). |
+| Boot + `*/5 * * * *` | `releaseAbandonedPendingAppointments` | Releases unpaid online pending appointments older than 15 minutes (unless payment was captured). |
+| Boot + `*/5 * * * *` | `sendPendingOrderPaymentReminders` | Sends `order_payment_pending` for unpaid orders (`total > 0`) aged **10 min–24h** if no captured `Payment` exists. |
+| `*/10 * * * *` | `reconcilePendingPayments` | Reconciles pending Razorpay payments and dispatches missed confirmation notifications. |
+| Boot + `*/15 * * * *` | `sendAppointmentReminders` | Sends `appointment_reminder_24h` for `confirmed` appointments within `[REMINDER_HOURS_BEFORE - 1h, REMINDER_HOURS_BEFORE + 0.5h]` (default `23h–24.5h`) using atomic `reminder24hClaimedAt` locking (multi-PM2 safe). Controlled by `SEND_APPOINTMENT_REMINDERS`. |
+
+### Important Status Distinction
+- **`accepted` (`WhatsAppLog.status = 'sent'`, `metaStatus = 'accepted'`):** Meta Graph API accepted the send request.
+- **`delivered` / `read`:** Confirmed later via Meta webhook `statuses`.
+- **`failed`:** Submission or delivery failed (`transientFailure` vs permanent `4xx`).
+- Disabled env (`WHATSAPP_ENABLED=false`) or missing credentials release atomic claim timestamps so notifications are not permanently blocked once enabled.
+
+---
+
+## 7. Monitoring WhatsApp Logs
+
+- **PM2 Logs:**
   ```bash
-  curl -i -X POST "https://<your-public-api-domain>/api/web/whatsapp/webhook" \
-    -H "Content-Type: application/json" \
-    -H "X-Hub-Signature-256: sha256=invalid" \
-    -d '{"object":"whatsapp_business_account","entry":[]}'
+  pm2 logs <api-process-name>
   ```
-  Expected: `HTTP/2 401` (`{"success":false,"message":"Invalid webhook signature"}`).
-- Use Meta Dashboard's **Test** button under **Webhook fields → messages** to verify `POST` signature validation end-to-end without sending any customer message.
+  Look for `[WhatsAppService]`, `[WhatsAppWebhook]`, `[WhatsAppRetry]`, and `[Scheduler]` prefixes (tokens/secrets are masked).
+- **MongoDB Collections:**
+  - `whatsapplogs`: `status`, `metaStatus`, `metaMessageId`, `retryCount`, `retryStatus`, `nextRetryAt`, `errorCode`, `errorMessage`, `sentAt`, `deliveredAt`, `readAt`, `failedAt`.
+  - `whatsappconsents`: `phone`, `optedIn`, `optedOut`, `source`, `optOutReason`.
+  - `webhookevents`: `event_id`, `event_type`, `status` (`processing`, `processed`, `failed`).
 
 ---
 
-## 7. Checking Logs & Delivery Status
+## 8. AWS EC2 + PM2 + Nginx Deployment & Restart Procedure
 
-- **Application Logs:** Check `docker compose logs -f api` or `pm2 logs <process-name>` for `[WhatsAppService]` and `[WhatsAppWebhook]` entries (no tokens or secrets are logged).
-- **MongoDB Audit Collections:**
-  - `whatsapplogs` (`WhatsAppLog` model): inspect `status` (`pending`, `sent`, `delivered`, `read`, `failed`), `metaMessageId`, `errorCode`, `errorMessage`, `sentAt`, `deliveredAt`, `readAt`.
-  - `whatsappconsents` (`WhatsAppConsent` model): inspect `optedIn`, `optedOut`, `source`, `optOutReason`.
-  - `webhookevents` (`WebhookEvent` model): inspect `whatsapp.status.*` and `whatsapp.message.*` deduplication records.
+1. Pull latest code on EC2 and install production dependencies:
+   ```bash
+   cd /path/to/Health/backend && npm ci --omit=dev
+   ```
+2. Build frontends (if served by Express or deployed via Nginx):
+   ```bash
+   cd /path/to/Health/homopathic && npm ci && npm run build
+   cd /path/to/Health/admin-panel && npm ci && npm run build
+   ```
+3. Run backend automated WhatsApp tests (mocked, no live messages):
+   ```bash
+   cd /path/to/Health/backend && node --test tests/whatsapp.test.js
+   ```
+4. Verify `backend/.env` has all required variables and keep `WHATSAPP_ENABLED=false` until Meta templates are **APPROVED**.
+5. Reload/restart PM2 with `--update-env`:
+   ```bash
+   pm2 list
+   pm2 restart <api-process-name> --update-env
+   pm2 save
+   ```
+6. Reload Nginx if reverse-proxy config changed:
+   ```bash
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
 
 ---
 
-## 8. Safe Rollback Procedure
+## 9. Safe Rollback Procedure
 
-1. **Instant Kill-Switch (Zero Code Change / Zero Redeploy):**
-   - Set `WHATSAPP_ENABLED=false` in `backend/.env` and restart the API process, **OR** toggle **Enable WhatsApp Notifications** (`notification_settings.enable_whatsapp = false`) in the Admin Panel Settings.
-   - All appointments, orders, Razorpay payments, emails, and Admin Panel notifications continue working normally.
+1. **Instant Kill-Switch (Zero Redeploy):**
+   - Set `WHATSAPP_ENABLED=false` in `backend/.env` and run `pm2 restart <api-process-name> --update-env`, **OR** disable **Enable WhatsApp** in **Admin Panel → Settings**.
+   - Appointments, orders, Razorpay payments/refunds, emails, and Admin Panel notifications continue unaffected.
 2. **Code Rollback:**
-   - Revert the commit / deploy previous release and restart via `docker compose up -d --build api` or `pm2 restart <process-name>`.
-   - Existing MongoDB collections (`appointments`, `orders`, `patients`) remain backward-compatible because all newly added fields are optional with safe defaults.
+   - Check out the previous release commit, rebuild frontends if needed, and restart PM2 (`pm2 restart <api-process-name> --update-env`).
+   - All newly added MongoDB fields (`reminder24hFailedAt`, `pendingPaymentWhatsappFailedAt`, `WhatsAppLog` retry fields, `Appointment.payment_status = 'refunded'`) are optional/additive and remain backward-compatible with existing data.

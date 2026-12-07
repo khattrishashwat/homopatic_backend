@@ -487,18 +487,15 @@ exports.processWebhookEvent = async (event, rawSignature = '') => {
               });
             }
             if (payment.appointment) {
-              await Appointment.findByIdAndUpdate(payment.appointment, {
-                status: 'cancelled',
-                payment_status: 'failed',
-                updated_at: new Date(),
-              });
               try {
-                const { notifyAppointmentCancelled } = require('./appointmentService');
-                if (typeof notifyAppointmentCancelled === 'function') {
-                  notifyAppointmentCancelled(payment.appointment, { isPaidOverride: true }).catch(() => {});
+                const { cancelAppointmentFromRefund } = require('./appointmentService');
+                if (typeof cancelAppointmentFromRefund === 'function') {
+                  await cancelAppointmentFromRefund(payment.appointment, {
+                    reason: refundEntity?.notes?.reason || 'Razorpay refund processed',
+                  });
                 }
               } catch (waErr) {
-                console.error('[Webhook] Refund appointment WhatsApp error:', waErr.message);
+                console.error('[Webhook] Refund appointment cancellation error:', waErr.message);
               }
             }
           }
@@ -642,18 +639,15 @@ exports.refundPayment = async (paymentId, reason) => {
       });
     }
     if (payment.appointment) {
-      await Appointment.findByIdAndUpdate(payment.appointment, {
-        status: 'cancelled',
-        payment_status: 'failed',
-        updated_at: new Date(),
-      });
       try {
-        const { notifyAppointmentCancelled } = require('./appointmentService');
-        if (typeof notifyAppointmentCancelled === 'function') {
-          notifyAppointmentCancelled(payment.appointment, { isPaidOverride: true }).catch(() => {});
+        const { cancelAppointmentFromRefund } = require('./appointmentService');
+        if (typeof cancelAppointmentFromRefund === 'function') {
+          await cancelAppointmentFromRefund(payment.appointment, {
+            reason: reason || 'Admin refund processed',
+          });
         }
       } catch (waErr) {
-        console.error('[Refund] Appointment WhatsApp error:', waErr.message);
+        console.error('[Refund] Appointment cancellation error:', waErr.message);
       }
     }
 
