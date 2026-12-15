@@ -235,69 +235,7 @@ exports.bookAppointment = async (data) => {
   const finalReason = finalConcern === 'Other' && customConcern ? `Other: ${customConcern}` : finalConcern;
 
   // Resolve or create official clinic Patient profile (MD'sH/xxx/01)
-  let patientDoc = null;
-  const rawPhone = data.phone ? String(data.phone).trim() : '';
-  const rawEmail = data.email ? String(data.email).trim().toLowerCase() : '';
-
-  if (data.patientId) {
-    const isObjectId = /^[0-9a-fA-F]{24}$/.test(data.patientId);
-    patientDoc = await Patient.findOne({
-      $or: [
-        ...(isObjectId ? [{ _id: data.patientId }] : []),
-        { patientId: data.patientId },
-      ],
-    });
-  }
-
-  if (!patientDoc && rawPhone) {
-    patientDoc = await Patient.findOne({ phone: rawPhone });
-  }
-
-  if (!patientDoc && rawEmail) {
-    patientDoc = await Patient.findOne({ email: rawEmail });
-  }
-
-  if (!patientDoc) {
-    const clinicCode = '01';
-    const newPatientId = await patientService.generatePatientId(clinicCode);
-    patientDoc = await Patient.create({
-      patientId: newPatientId,
-      name: data.name.trim(),
-      email: rawEmail,
-      phone: rawPhone,
-      age: data.age ? Number(data.age) : undefined,
-      gender: data.gender || '',
-      clinic_code: clinicCode,
-      address: {
-        street: data.address ? data.address.trim() : '',
-        city: data.city ? data.city.trim() : '',
-        postal_code: data.pincode ? data.pincode.trim() : '',
-        country: 'India',
-      },
-    });
-  } else {
-    let updated = false;
-    if ((patientDoc.age === undefined || patientDoc.age === null) && data.age) {
-      patientDoc.age = Number(data.age);
-      updated = true;
-    }
-    if (!patientDoc.email && rawEmail) {
-      patientDoc.email = rawEmail;
-      updated = true;
-    }
-    if ((!patientDoc.address?.street || !patientDoc.address?.city) && (data.address || data.city)) {
-      patientDoc.address = {
-        street: data.address ? data.address.trim() : (patientDoc.address?.street || ''),
-        city: data.city ? data.city.trim() : (patientDoc.address?.city || ''),
-        postal_code: data.pincode ? data.pincode.trim() : (patientDoc.address?.postal_code || ''),
-        country: 'India',
-      };
-      updated = true;
-    }
-    if (updated) {
-      await patientDoc.save().catch((err) => console.warn('[Patient update non-fatal]:', err.message));
-    }
-  }
+  const { patientDoc } = await resolveOrCreateClinicPatient(data);
 
   const patientObjectId = patientDoc ? patientDoc._id : (data.patientId || undefined);
   const officialPatientId = patientDoc ? patientDoc.patientId : (data.customerId || undefined);
@@ -732,10 +670,26 @@ exports.setConsultationMode = async (id, consultationType) => {
   return appointment.save();
 };
 
-exports.updatePaymentStatus = async (id, paymentStatus) => {
+exports.updatePaymentStatus = async (id, paymentStatusOrOptions) => {
+  const opts =
+    typeof paymentStatusOrOptions === 'string'
+      ? { paymentStatus: paymentStatusOrOptions }
+      : (paymentStatusOrOptions || {});
+
+  const paymentStatus = opts.paymentStatus || opts.payment_status;
   const allowed = ['pending', 'paid', 'failed', 'refunded'];
   if (!allowed.includes(paymentStatus)) {
     const error = new Error(`Payment status must be one of: ${allowed.join(', ')}`);
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const allowedMethods = ['online', 'offline', 'cash', 'upi', 'card'];
+  const requestedMethod = opts.paymentMethod
+    ? String(opts.paymentMethod).trim().toLowerCase()
+    : undefined;
+  if (requestedMethod && !allowedMethods.includes(requestedMethod)) {
+    const error = new Error(`Payment method must be one of: ${allowedMethods.join(', ')}`);
     error.statusCode = 400;
     throw error;
   }
@@ -748,7 +702,111 @@ exports.updatePaymentStatus = async (id, paymentStatus) => {
   }
 
   appointment.payment_status = paymentStatus;
-  return appointment.save();
+  if (requestedMethod) {
+    appointment.paymentMethod = requestedMethod;
+  }
+  if (opts.paymentNotes !== undefined) {
+    appointment.paymentNotes = String(opts.paymentNotes).trim();
+  }
+
+  let resolvedAmount = Number(
+    appointment.totalAmount ??
+      appointment.amount ??
+      ((String(appointment.bookingType || appointment.consultation_type || '').toUpperCase() === 'ONLINE')
+        ? 500
+        : 200)
+  );
+  if (opts.amount !== undefined && opts.amount !== null && opts.amount !== '') {
+    const parsedAmt = Number(opts.amount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      const error = new Error('Amount must be a valid non-negative number');
+      error.statusCode = 400;
+      throw error;
+    }
+    resolvedAmount = parsedAmt;
+    appointment.totalAmount = parsedAmt;
+    appointment.amount = parsedAmt;
+  }
+
+  const isOnlineBooking =
+    String(appointment.bookingType || appointment.consultation_type || '').toUpperCase() === 'ONLINE';
+  const effectiveMethod = requestedMethod || appointment.paymentMethod || 'cash';
+
+  if (paymentStatus === 'paid') {
+    appointment.paidAt = appointment.paidAt || new Date();
+    if (opts.confirmAppointment && appointment.status === 'pending') {
+      appointment.status = 'confirmed';
+      if (appointment.slot) {
+        await Slot.findByIdAndUpdate(appointment.slot, { available: false }).catch(() => {});
+      }
+    }
+
+    const existingPayment = await Payment.findOne({ appointment: appointment._id }).sort({ created_at: -1 });
+    const manualMeta = {
+      ...(existingPayment?.metadata || {}),
+      source: 'admin_manual',
+      collectedAt: new Date().toISOString(),
+      collectedBy: opts.updatedBy ? String(opts.updatedBy) : undefined,
+      note: opts.paymentNotes ? String(opts.paymentNotes).trim() : undefined,
+    };
+
+    if (existingPayment) {
+      const isGatewayCaptured =
+        existingPayment.status === 'captured' && Boolean(existingPayment.razorpay_payment_id);
+      if (!isGatewayCaptured) {
+        existingPayment.status = 'captured';
+        existingPayment.payment_method = effectiveMethod;
+        existingPayment.amount = resolvedAmount;
+        existingPayment.customer_name = existingPayment.customer_name || appointment.patientName;
+        existingPayment.customer_email = existingPayment.customer_email || appointment.patientEmail;
+        existingPayment.customer_phone = existingPayment.customer_phone || appointment.patientPhone;
+        existingPayment.description =
+          existingPayment.description ||
+          `${isOnlineBooking ? 'Online' : 'Clinic'} Appointment (${effectiveMethod.toUpperCase()})`;
+        existingPayment.metadata = manualMeta;
+        existingPayment.updated_at = new Date();
+        await existingPayment.save();
+      }
+    } else {
+      await Payment.create({
+        razorpay_order_id: `manual_${effectiveMethod}_${appointment._id}_${Date.now()}`,
+        user: appointment.user || undefined,
+        patient: appointment.patient || undefined,
+        appointment: appointment._id,
+        amount: resolvedAmount,
+        currency: 'INR',
+        description: `${isOnlineBooking ? 'Online' : 'Clinic'} Appointment (${effectiveMethod.toUpperCase()})`,
+        customer_name: appointment.patientName,
+        customer_email: appointment.patientEmail,
+        customer_phone: appointment.patientPhone,
+        status: 'captured',
+        payment_method: effectiveMethod,
+        metadata: manualMeta,
+      });
+    }
+  } else {
+    if (paymentStatus === 'pending' || paymentStatus === 'failed') {
+      appointment.paidAt = undefined;
+    }
+
+    const mappedPaymentStatus = paymentStatus === 'pending' ? 'pending' : paymentStatus;
+    const manualPayments = await Payment.find({
+      appointment: appointment._id,
+      $or: [
+        { 'metadata.source': 'admin_manual' },
+        { razorpay_payment_id: { $exists: false } },
+        { razorpay_payment_id: null },
+      ],
+    });
+    for (const mp of manualPayments) {
+      mp.status = mappedPaymentStatus;
+      mp.updated_at = new Date();
+      await mp.save();
+    }
+  }
+
+  await appointment.save();
+  return appointment.populate('slot patient');
 };
 
 exports.markAppointmentComplete = async (id) => {
@@ -817,5 +875,305 @@ exports.getAppointmentsByPatient = async (patientId) => {
 exports.getPricingConfig = async () => {
   const settings = await SiteSettings.findOne().lean().catch(() => null);
   return getEffectivePricingConfig(settings?.appointment_settings?.pricing);
+};
+
+async function resolveOrCreateClinicPatient(data = {}) {
+  let patientDoc = null;
+  const rawPhone = data.phone ? String(data.phone).trim() : '';
+  const rawEmail = data.email ? String(data.email).trim().toLowerCase() : '';
+  const normalizedInputName = data.name ? String(data.name).trim().toLowerCase() : '';
+
+  if (data.patientId) {
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(data.patientId);
+    patientDoc = await Patient.findOne({
+      $or: [
+        ...(isObjectId ? [{ _id: data.patientId }] : []),
+        { patientId: data.patientId },
+      ],
+    });
+  }
+
+  if (!patientDoc && rawPhone) {
+    const phoneMatches = await Patient.find({ phone: rawPhone, active: { $ne: false } }).sort({ created_at: 1 });
+    if (phoneMatches.length > 0) {
+      if (normalizedInputName) {
+        patientDoc =
+          phoneMatches.find((p) => String(p.name || '').trim().toLowerCase() === normalizedInputName) ||
+          null;
+      } else {
+        patientDoc = phoneMatches[0];
+      }
+    }
+  }
+
+  if (!patientDoc && rawEmail) {
+    const emailMatches = await Patient.find({ email: rawEmail, active: { $ne: false } }).sort({ created_at: 1 });
+    if (emailMatches.length > 0) {
+      if (normalizedInputName) {
+        patientDoc =
+          emailMatches.find((p) => String(p.name || '').trim().toLowerCase() === normalizedInputName) ||
+          null;
+      } else {
+        patientDoc = emailMatches[0];
+      }
+    }
+  }
+
+  let isNewPatient = false;
+  if (!patientDoc) {
+    const clinicCode = '01';
+    const newPatientId = await patientService.generatePatientId(clinicCode);
+    const rawGender = data.gender ? String(data.gender).trim().toUpperCase() : '';
+    const genderVal =
+      rawGender === 'M' || rawGender === 'MALE'
+        ? 'M'
+        : rawGender === 'F' || rawGender === 'FEMALE'
+        ? 'F'
+        : data.gender || '';
+
+    patientDoc = await Patient.create({
+      patientId: newPatientId,
+      name: data.name ? String(data.name).trim() : 'Patient',
+      email: rawEmail,
+      phone: rawPhone,
+      age: data.age !== undefined && data.age !== null && String(data.age).trim() !== '' ? Number(data.age) : undefined,
+      gender: genderVal,
+      clinic_code: clinicCode,
+      address: {
+        street: data.address ? String(data.address).trim() : '',
+        city: data.city ? String(data.city).trim() : '',
+        postal_code: data.pincode ? String(data.pincode).trim() : '',
+        country: 'India',
+      },
+    });
+    isNewPatient = true;
+  } else {
+    let updated = false;
+    if ((patientDoc.age === undefined || patientDoc.age === null) && data.age) {
+      patientDoc.age = Number(data.age);
+      updated = true;
+    }
+    if (!patientDoc.gender && data.gender) {
+      const rawGender = String(data.gender).trim().toUpperCase();
+      patientDoc.gender =
+        rawGender === 'M' || rawGender === 'MALE'
+          ? 'M'
+          : rawGender === 'F' || rawGender === 'FEMALE'
+          ? 'F'
+          : data.gender;
+      updated = true;
+    }
+    if (!patientDoc.email && rawEmail) {
+      patientDoc.email = rawEmail;
+      updated = true;
+    }
+    if ((!patientDoc.address?.street || !patientDoc.address?.city) && (data.address || data.city)) {
+      patientDoc.address = {
+        street: data.address ? String(data.address).trim() : (patientDoc.address?.street || ''),
+        city: data.city ? String(data.city).trim() : (patientDoc.address?.city || ''),
+        postal_code: data.pincode ? String(data.pincode).trim() : (patientDoc.address?.postal_code || ''),
+        country: 'India',
+      };
+      updated = true;
+    }
+    if (updated) {
+      await patientDoc.save().catch((err) => console.warn('[Patient update non-fatal]:', err.message));
+    }
+  }
+
+  return { patientDoc, isNewPatient };
+}
+
+exports.listAppointmentsPaginated = async (filters = {}) => {
+  const andConditions = [];
+
+  if (filters.status) {
+    andConditions.push({ status: filters.status });
+  }
+  if (filters.consultation_type) {
+    andConditions.push({
+      $or: [
+        { consultation_type: String(filters.consultation_type).toLowerCase() },
+        { bookingType: String(filters.consultation_type).toUpperCase() },
+      ],
+    });
+  }
+  if (filters.bookingType) {
+    andConditions.push({ bookingType: { $regex: new RegExp(`^${filters.bookingType}$`, 'i') } });
+  }
+  if (filters.planType) {
+    if (filters.planType === 'FIFTEEN_DAYS') {
+      andConditions.push({ planType: { $in: ['FIFTEEN_DAYS', 'SEVEN_DAYS'] } });
+    } else {
+      andConditions.push({ planType: filters.planType });
+    }
+  }
+  if (filters.payment_status) {
+    andConditions.push({ payment_status: filters.payment_status });
+  }
+
+  if (filters.startDate || filters.endDate) {
+    const dateQuery = {};
+    if (filters.startDate) {
+      const start = new Date(filters.startDate);
+      start.setHours(0, 0, 0, 0);
+      dateQuery.$gte = start;
+    }
+    if (filters.endDate) {
+      const end = new Date(filters.endDate);
+      end.setHours(23, 59, 59, 999);
+      dateQuery.$lte = end;
+    }
+    andConditions.push({
+      $or: [{ appointmentDate: dateQuery }, { createdAt: dateQuery }],
+    });
+  }
+
+  if (filters.search && String(filters.search).trim()) {
+    const term = String(filters.search).trim();
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchOr = [
+      { patientName: { $regex: escaped, $options: 'i' } },
+      { patientPhone: { $regex: escaped, $options: 'i' } },
+      { patientEmail: { $regex: escaped, $options: 'i' } },
+      { customerId: { $regex: escaped, $options: 'i' } },
+      { concern: { $regex: escaped, $options: 'i' } },
+    ];
+    if (/^[0-9a-fA-F]{24}$/.test(term)) {
+      searchOr.push({ _id: term });
+    }
+    andConditions.push({ $or: searchOr });
+  }
+
+  const query = andConditions.length > 0 ? { $and: andConditions } : {};
+  const page = Math.max(1, parseInt(filters.page, 10) || 1);
+  const limit = Math.min(200, Math.max(1, parseInt(filters.limit, 10) || 10));
+  const skip = (page - 1) * limit;
+
+  const [appointments, total] = await Promise.all([
+    Appointment.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).populate('user slot patient'),
+    Appointment.countDocuments(query),
+  ]);
+
+  return {
+    data: appointments,
+    pagination: {
+      total,
+      page,
+      limit,
+      pages: Math.ceil(total / limit),
+    },
+  };
+};
+
+exports.createWalkinCheckin = async (data = {}) => {
+  const name = data.name ? String(data.name).trim() : '';
+  const phone = data.phone ? String(data.phone).trim() : '';
+
+  if (!name) {
+    const err = new Error('Patient name is required');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!phone) {
+    const err = new Error('Mobile number is required');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const { patientDoc, isNewPatient } = await resolveOrCreateClinicPatient({
+    patientId: data.patientId,
+    name,
+    phone,
+    email: data.email,
+    age: data.age,
+    gender: data.gender,
+    address: data.address,
+    city: data.city,
+    pincode: data.pincode,
+  });
+
+  const pricing = await exports.getPricingConfig().catch(() => ({ offlineAmount: 200 }));
+  const defaultFee = Number(pricing?.offlineAmount ?? 200);
+  const feeAmount =
+    data.amount !== undefined && data.amount !== null && String(data.amount).trim() !== '' && Number.isFinite(Number(data.amount))
+      ? Number(data.amount)
+      : defaultFee;
+
+  const source = data.source === 'walkin_admin' ? 'walkin_admin' : 'qr_checkin';
+  const rawMethod = String(data.paymentMethod || 'cash').trim().toLowerCase();
+  const paymentMethod = ['cash', 'upi', 'card', 'offline', 'online'].includes(rawMethod) ? rawMethod : 'cash';
+
+  const now = new Date();
+  const aptDate = data.appointmentDate ? new Date(data.appointmentDate) : now;
+  const aptTime =
+    data.appointmentTime && String(data.appointmentTime).trim()
+      ? String(data.appointmentTime).trim()
+      : now.toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        });
+
+  const finalConcern =
+    data.concern && String(data.concern).trim()
+      ? String(data.concern).trim()
+      : 'Clinic Visit';
+  const customConcern = data.customConcern ? String(data.customConcern).trim() : '';
+  const finalReason =
+    finalConcern === 'Other' && customConcern ? `Other: ${customConcern}` : finalConcern;
+
+  const appointment = await Appointment.create({
+    patient: patientDoc._id,
+    patientName: patientDoc.name || name,
+    patientEmail: patientDoc.email || (data.email ? String(data.email).trim() : undefined),
+    patientPhone: patientDoc.phone || phone,
+    source,
+    status: source === 'walkin_admin' ? 'confirmed' : 'pending',
+    payment_status: 'pending',
+    paymentMethod,
+    bookingType: 'OFFLINE',
+    consultation_type: 'offline',
+    planType: null,
+    planDuration: null,
+    baseAmount: feeAmount,
+    deliveryCharge: 0,
+    totalAmount: feeAmount,
+    amount: feeAmount,
+    concern: finalConcern,
+    customConcern,
+    reason: finalReason,
+    address: data.address ? String(data.address).trim() : (patientDoc.address?.street || undefined),
+    city: data.city ? String(data.city).trim() : (patientDoc.address?.city || undefined),
+    pincode: data.pincode ? String(data.pincode).trim() : (patientDoc.address?.postal_code || undefined),
+    age: data.age !== undefined && data.age !== null && String(data.age).trim() !== '' ? Number(data.age) : patientDoc.age,
+    appointmentDate: aptDate,
+    appointmentTime: aptTime,
+    customerId: patientDoc.patientId,
+    notes:
+      data.notes ||
+      `${source === 'qr_checkin' ? 'Clinic QR Self Check-in' : 'Clinic Walk-in Booking'} | Patient ID: ${patientDoc.patientId}`,
+  });
+
+  let finalAppointment = appointment;
+  if (source === 'walkin_admin' && data.paymentStatus === 'paid') {
+    finalAppointment = await exports.updatePaymentStatus(appointment._id, {
+      paymentStatus: 'paid',
+      paymentMethod,
+      amount: feeAmount,
+      paymentNotes: data.paymentNotes || 'Collected at clinic walk-in',
+      confirmAppointment: true,
+      updatedBy: data.updatedBy,
+    });
+  } else {
+    finalAppointment = await appointment.populate('slot patient');
+  }
+
+  return {
+    appointment: finalAppointment,
+    patient: patientDoc,
+    isNewPatient,
+  };
 };
 

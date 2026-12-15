@@ -66,6 +66,7 @@ const PrescriptionSchema = new mongoose.Schema({
   },
 
   notes: { type: String },
+  canvas_strokes: { type: [mongoose.Schema.Types.Mixed], default: [] },
   image_url: { type: String },
   image_path: { type: String },
   image_s3_key: { type: String },

@@ -209,6 +209,7 @@ exports.createPrescription = async (data) => {
     medicines: data.medicines || [],
     advice: data.advice || {},
     notes: data.notes || '',
+    canvas_strokes: Array.isArray(data.canvas_strokes) ? data.canvas_strokes : [],
     image_url: imageUrl,
     image_s3_key: imageS3Key,
     image_s3_bucket: imageS3Bucket,
@@ -275,6 +276,26 @@ exports.updatePrescription = async (id, data) => {
   if (data.notes !== undefined) prescription.notes = data.notes;
   if (data.title) prescription.title = data.title;
   if (data.status) prescription.status = data.status;
+  if (data.prescriptionDate || data.prescription_date) {
+    prescription.prescription_date = new Date(data.prescriptionDate || data.prescription_date);
+  }
+  const incomingStrokes = data.canvas_strokes || data.canvasStrokes;
+  if (Array.isArray(incomingStrokes)) {
+    prescription.canvas_strokes = incomingStrokes;
+  }
+
+  const newImageUrl = data.imageUrl || data.image_url;
+  const newImageKey = data.image_s3_key || data.imageS3Key;
+  const newImageBucket = data.image_s3_bucket || data.imageS3Bucket;
+  const previousImageKey = prescription.image_s3_key;
+
+  if (newImageUrl) prescription.image_url = newImageUrl;
+  if (newImageKey) prescription.image_s3_key = newImageKey;
+  if (newImageBucket) prescription.image_s3_bucket = newImageBucket;
+  if (newImageKey && !newImageUrl) {
+    prescription.image_url = s3Service.getCanonicalUrl(newImageKey);
+  }
+
   if (data.age !== undefined && data.age !== null && String(data.age).trim() !== '') {
     prescription.patient_snapshot = prescription.patient_snapshot || {};
     prescription.patient_snapshot.age = Number(data.age);
@@ -282,6 +303,10 @@ exports.updatePrescription = async (id, data) => {
   prescription.updated_at = new Date();
 
   await prescription.save();
+
+  if (newImageKey && previousImageKey && newImageKey !== previousImageKey) {
+    await s3Service.deletePatientFile(previousImageKey).catch(() => {});
+  }
 
   // Regenerate PDF and upload to S3 — NEVER save to local disk
   try {

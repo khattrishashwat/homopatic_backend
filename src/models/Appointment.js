@@ -6,7 +6,12 @@ const AppointmentSchema = new mongoose.Schema({
   patientName: { type: String, required: true },
   patientEmail: { type: String },
   patientPhone: { type: String },
-  slot: { type: mongoose.Schema.Types.ObjectId, ref: 'Slot', required: true },
+  slot: { type: mongoose.Schema.Types.ObjectId, ref: 'Slot', required: false },
+  source: {
+    type: String,
+    enum: ['website', 'walkin_admin', 'qr_checkin'],
+    default: 'website',
+  },
   status: {
     type: String,
     enum: ['pending', 'confirmed', 'rejected', 'cancelled', 'completed', 'missed'],
@@ -24,9 +29,11 @@ const AppointmentSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ['online', 'offline'],
+    enum: ['online', 'offline', 'cash', 'upi', 'card'],
     default: 'offline',
   },
+  paidAt: { type: Date },
+  paymentNotes: { type: String },
   concern: { type: String },
   customConcern: { type: String },
   address: { type: String },

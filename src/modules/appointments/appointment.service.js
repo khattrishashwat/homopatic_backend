@@ -5,6 +5,8 @@ module.exports = {
   getUserAppointments: appointmentService.getUserAppointments,
   getAppointmentById: appointmentService.getAppointmentById,
   getAllAppointments: appointmentService.getAllAppointments,
+  listAppointmentsPaginated: appointmentService.listAppointmentsPaginated,
+  createWalkinCheckin: appointmentService.createWalkinCheckin,
   updateAppointmentStatus: appointmentService.updateAppointmentStatus,
   rescheduleAppointment: appointmentService.rescheduleAppointment,
   setConsultationMode: appointmentService.setConsultationMode,

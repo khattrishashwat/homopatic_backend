@@ -19,6 +19,7 @@ exports.createPrescription = async (req, res, next) => {
       medicines: req.body.medicines,
       advice: req.body.advice,
       notes: req.body.notes,
+      canvas_strokes: req.body.canvas_strokes || req.body.canvasStrokes,
       imageData: req.body.imageData,
       imageUrl: req.body.imageUrl || req.body.image_url,
       image_s3_key: req.body.image_s3_key || req.body.imageS3Key,

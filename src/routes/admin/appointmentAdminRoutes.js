@@ -5,6 +5,7 @@ const appointmentController = require('../../modules/appointments/appointment.co
 
 router.use(authMiddleware.requireAdmin);
 router.get('/', appointmentController.adminListAppointments);
+router.post('/walkin', appointmentController.adminCreateWalkinAppointment);
 router.get('/export/excel', appointmentController.exportExcel);
 router.patch('/:id/status', appointmentController.adminUpdateStatus);
 router.patch('/:id/cancel', appointmentController.adminCancelAppointment);

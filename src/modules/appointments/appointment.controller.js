@@ -119,9 +119,45 @@ exports.adminListAppointments = async (req, res, next) => {
       payment_status: req.query.payment_status || req.query.paymentStatus,
       startDate: req.query.startDate,
       endDate: req.query.endDate,
+      search: req.query.search,
+      page: req.query.page,
+      limit: req.query.limit,
     };
-    const appointments = await appointmentService.getAllAppointments(filters);
-    res.json({ success: true, data: appointments });
+    const result = await appointmentService.listAppointmentsPaginated(filters);
+    res.json({ success: true, data: result.data, pagination: result.pagination });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.createWalkinCheckin = async (req, res, next) => {
+  try {
+    const result = await appointmentService.createWalkinCheckin({
+      ...req.body,
+      source: 'qr_checkin',
+    });
+    res.status(201).json({
+      success: true,
+      message: 'Check-in registered successfully!',
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.adminCreateWalkinAppointment = async (req, res, next) => {
+  try {
+    const result = await appointmentService.createWalkinCheckin({
+      ...req.body,
+      source: 'walkin_admin',
+      updatedBy: req.user?._id,
+    });
+    res.status(201).json({
+      success: true,
+      message: 'Walk-in appointment created successfully!',
+      data: result,
+    });
   } catch (error) {
     next(error);
   }
@@ -188,7 +224,14 @@ exports.adminUpdatePaymentStatus = async (req, res, next) => {
   try {
     const status = req.body.payment_status || req.body.paymentStatus;
     validation.validatePaymentStatus(status);
-    const appointment = await appointmentService.updatePaymentStatus(req.params.id, status);
+    const appointment = await appointmentService.updatePaymentStatus(req.params.id, {
+      paymentStatus: status,
+      paymentMethod: req.body.paymentMethod || req.body.payment_method,
+      amount: req.body.amount,
+      paymentNotes: req.body.paymentNotes || req.body.notes,
+      confirmAppointment: Boolean(req.body.confirmAppointment),
+      updatedBy: req.user?._id,
+    });
     res.json({ success: true, data: appointment });
   } catch (error) {
     next(error);
