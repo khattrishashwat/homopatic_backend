@@ -1,6 +1,7 @@
 const Coupon = require('../models/Coupon');
 const CouponUsage = require('../models/CouponUsage');
 const Order = require('../models/Order');
+const Product = require('../models/Product');
 
 /**
  * Normalize email (trim + lowercase)
@@ -70,7 +71,7 @@ const validateCoupon = async ({ code, email, mobile, items = [], subtotal: provi
   }
 
   const couponCode = code.toUpperCase().trim();
-  const coupon = await Coupon.findOne({ code: couponCode });
+  const coupon = await Coupon.findOne({ code: couponCode }).populate('applicableProducts', 'name slug');
 
   if (!coupon) {
     const error = new Error('Invalid coupon code');
@@ -123,28 +124,45 @@ const validateCoupon = async ({ code, email, mobile, items = [], subtotal: provi
   // Calculate eligible subtotal
   let eligibleSubtotal = 0;
   let totalSubtotal = 0;
+  const applicableList = Array.isArray(coupon.applicableProducts) ? coupon.applicableProducts : [];
+  const isProductSpecific = applicableList.length > 0;
 
   if (items && items.length > 0) {
-    const applicableSet =
-      coupon.applicableProducts && coupon.applicableProducts.length > 0
-        ? new Set(coupon.applicableProducts.map((p) => String(p)))
-        : null;
+    const applicableSet = isProductSpecific
+      ? new Set(applicableList.map((p) => String(p._id || p)))
+      : null;
+
+    // Resolve any items that only provided productSlug without productId
+    const slugsToResolve = items
+      .filter((it) => !it.productId && it.productSlug)
+      .map((it) => String(it.productSlug));
+    const slugToId = new Map();
+    if (slugsToResolve.length > 0) {
+      const resolvedProducts = await Product.find({ slug: { $in: slugsToResolve } }).select('_id slug');
+      resolvedProducts.forEach((p) => slugToId.set(p.slug, String(p._id)));
+    }
 
     for (const item of items) {
       const linePrice = Number(item.price || 0) * Number(item.quantity || 1);
       totalSubtotal += linePrice;
 
-      if (!applicableSet || applicableSet.has(String(item.productId))) {
+      const resolvedProductId = item.productId
+        ? String(item.productId)
+        : (item.productSlug ? slugToId.get(String(item.productSlug)) : '');
+
+      if (!applicableSet || (resolvedProductId && applicableSet.has(resolvedProductId))) {
         eligibleSubtotal += linePrice;
       }
     }
   } else if (providedSubtotal !== undefined) {
     totalSubtotal = Number(providedSubtotal) || 0;
-    eligibleSubtotal = totalSubtotal;
+    eligibleSubtotal = isProductSpecific ? 0 : totalSubtotal;
   }
 
-  if (coupon.applicableProducts && coupon.applicableProducts.length > 0 && eligibleSubtotal <= 0) {
-    const error = new Error('This coupon is not applicable to the products in your cart');
+  if (isProductSpecific && eligibleSubtotal <= 0) {
+    const allowedNames = applicableList.map((p) => p?.name).filter(Boolean);
+    const suffix = allowedNames.length > 0 ? ` (Valid only on: ${allowedNames.join(', ')})` : '';
+    const error = new Error(`This coupon is not applicable to the products in your cart${suffix}`);
     error.statusCode = 400;
     throw error;
   }
@@ -183,9 +201,17 @@ const validateCoupon = async ({ code, email, mobile, items = [], subtotal: provi
     description: coupon.description,
     discountType: coupon.discountType,
     discountValue: coupon.discountValue,
+    maximumDiscount: coupon.maximumDiscount ?? null,
     discountAmount,
+    eligibleSubtotal,
     subtotal: totalSubtotal,
     finalAmount,
+    isProductSpecific,
+    applicableProducts: applicableList.map((p) => ({
+      _id: String(p._id || p),
+      name: p.name || '',
+      slug: p.slug || '',
+    })),
     usageCount: customerUsageCount,
     perCustomerLimit: limit,
     remainingUsage,

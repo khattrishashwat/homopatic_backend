@@ -194,9 +194,13 @@ const wrapEmail = ({ subtitle, content }) => {
             <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%">
               <tr>
                 <td align="center">
-                  <div style="display: inline-block; background-color: #ffffff; border-radius: 50%; width: 68px; height: 68px; padding: 6px; box-sizing: border-box; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); margin-bottom: 12px; vertical-align: middle;">
-                    <img src="${CLINIC_INFO.logoUrl}" alt="${CLINIC_INFO.name}" width="56" height="56" style="width: 100%; height: 100%; object-fit: contain; display: block; border: 0;" />
-                  </div>
+                  <table role="presentation" border="0" cellpadding="0" cellspacing="0" align="center" style="margin: 0 auto 12px auto;">
+                    <tr>
+                      <td align="center" valign="middle" width="68" height="68" style="background-color: #ffffff; border-radius: 50%; width: 68px; height: 68px; padding: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);">
+                        <img src="${CLINIC_INFO.logoUrl}" alt="${CLINIC_INFO.name}" width="56" height="56" style="width: 56px; height: 56px; display: block; border: 0; border-radius: 50%; margin: 0 auto;" />
+                      </td>
+                    </tr>
+                  </table>
                   <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; text-transform: uppercase;">
                     ${CLINIC_INFO.name}
                   </h1>

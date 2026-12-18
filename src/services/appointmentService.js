@@ -2,6 +2,7 @@ const Appointment = require('../models/Appointment');
 const Slot = require('../models/Slot');
 const SiteSettings = require('../models/SiteSettings');
 const Patient = require('../models/Patient');
+const Payment = require('../models/Payment');
 const patientService = require('../modules/patients/patient.service');
 const paymentService = require('./paymentService');
 const emailService = require('./emailService');
@@ -104,7 +105,6 @@ exports.notifyAppointmentCancelled = async (appointmentOrId, options = {}) => {
 
     if (!claimed) return null;
 
-    const Payment = require('../models/Payment');
     let isPaid = options.isPaidOverride;
     if (isPaid === undefined) {
       const hasPaidRecord = Boolean(claimed.razorpayPaymentId) || Boolean(
@@ -845,7 +845,6 @@ exports.deleteAppointment = async (id) => {
   // so unrelated patient records and files are never accidentally deleted or corrupted
   const MedicalRecord = require('../models/MedicalRecord');
   const Prescription = require('../models/Prescription');
-  const Payment = require('../models/Payment');
 
   await MedicalRecord.updateMany(
     { appointment: appointment._id },

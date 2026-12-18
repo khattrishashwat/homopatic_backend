@@ -1,4 +1,6 @@
 const nodemailer = require('nodemailer');
+const fs = require('fs');
+const path = require('path');
 const Email = require('../models/Email');
 const {
   generateAppointmentUserEmail,
@@ -10,12 +12,19 @@ const {
   generateAppointmentReminderEmail,
 } = require('../emails/templates');
 const {
+  CLINIC_INFO,
   wrapEmail,
   renderTableRow,
   renderCallout,
   formatDate,
   formatTime,
 } = require('../emails/templates/emailBase');
+
+const CLINIC_LOGO_CID = 'clinic-logo@mdshomoeopathy.com';
+const CLINIC_LOGO_FILE_PATH = [
+  path.resolve(__dirname, '..', '..', 'assets', 'md-logo.png'),
+  path.resolve(__dirname, '..', '..', '..', 'assets', 'md-logo.png'),
+].find((p) => fs.existsSync(p));
 
 /**
  * Initialize Nodemailer transporter with Hostinger SMTP configuration
@@ -99,12 +108,32 @@ exports.sendEmail = async (data = {}) => {
     });
 
     const senderEmail = from || process.env.EMAIL_FROM || process.env.EMAIL_USER || 'drparthbhargava@mdshomoeopathy.com';
+    let outgoingHtml = html;
+    const attachments = Array.isArray(data.attachments) ? [...data.attachments] : [];
+
+    // Embed local clinic logo via MIME CID so Gmail/Outlook display it reliably even if remote images are blocked
+    if (
+      !process.env.CLINIC_LOGO_URL &&
+      CLINIC_LOGO_FILE_PATH &&
+      typeof outgoingHtml === 'string' &&
+      outgoingHtml.includes(CLINIC_INFO.logoUrl)
+    ) {
+      outgoingHtml = outgoingHtml.split(CLINIC_INFO.logoUrl).join(`cid:${CLINIC_LOGO_CID}`);
+      attachments.push({
+        filename: 'md-logo.png',
+        path: CLINIC_LOGO_FILE_PATH,
+        cid: CLINIC_LOGO_CID,
+        contentDisposition: 'inline',
+      });
+    }
+
     const mailOptions = {
       from: `"MD's Homoeopathy" <${senderEmail}>`,
       to: recipient,
       cc: process.env.EMAIL_CC,
       subject,
-      html,
+      html: outgoingHtml,
+      ...(attachments.length > 0 ? { attachments } : {}),
     };
 
     if (replyTo && typeof replyTo === 'string' && replyTo.includes('@')) {

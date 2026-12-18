@@ -50,6 +50,8 @@ router.get(['/sitemap.xml', '/sitemap'], async (req, res) => {
       { loc: `${siteUrl}/treatments`, priority: '0.8', changefreq: 'monthly', lastmod: new Date() },
       { loc: `${siteUrl}/appointment`, priority: '0.8', changefreq: 'weekly', lastmod: new Date() },
       { loc: `${siteUrl}/contact`, priority: '0.7', changefreq: 'monthly', lastmod: new Date() },
+      { loc: `${siteUrl}/privacy_policy`, priority: '0.5', changefreq: 'monthly', lastmod: new Date() },
+      { loc: `${siteUrl}/data-deletion`, priority: '0.5', changefreq: 'monthly', lastmod: new Date() },
     ];
 
     // Dynamic Product pages (/shop/:slug)

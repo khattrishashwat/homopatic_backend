@@ -360,32 +360,45 @@ exports.listOrders = async (filters = {}) => {
   const limit = parseInt(filters.limit, 10) || 20;
   const skip = (page - 1) * limit;
 
+  const andConditions = [];
+
   if (filters.startDate || filters.endDate) {
-    query.created_at = {};
+    const dateRange = {};
     if (filters.startDate) {
       const start = new Date(filters.startDate);
       start.setHours(0, 0, 0, 0);
-      query.created_at.$gte = start;
+      dateRange.$gte = start;
     }
     if (filters.endDate) {
       const end = new Date(filters.endDate);
       end.setHours(23, 59, 59, 999);
-      query.created_at.$lte = end;
+      dateRange.$lte = end;
     }
+    andConditions.push({
+      $or: [{ created_at: dateRange }, { createdAt: dateRange }],
+    });
   }
 
   if (filters.search) {
     const term = String(filters.search).trim();
-    query.$or = [
-      { order_number: { $regex: term, $options: 'i' } },
-      { customer_name: { $regex: term, $options: 'i' } },
-      { customer_phone: { $regex: term, $options: 'i' } },
-      { customer_email: { $regex: term, $options: 'i' } },
-    ];
+    andConditions.push({
+      $or: [
+        { order_number: { $regex: term, $options: 'i' } },
+        { customer_name: { $regex: term, $options: 'i' } },
+        { customer_phone: { $regex: term, $options: 'i' } },
+        { customer_email: { $regex: term, $options: 'i' } },
+      ],
+    });
+  }
+
+  if (andConditions.length === 1) {
+    Object.assign(query, andConditions[0]);
+  } else if (andConditions.length > 1) {
+    query.$and = andConditions;
   }
 
   const orders = await Order.find(query)
-    .sort({ created_at: -1 })
+    .sort({ created_at: -1, createdAt: -1, _id: -1 })
     .skip(skip)
     .limit(limit)
     .populate('items.product payment user coupon');

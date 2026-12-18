@@ -245,6 +245,15 @@ console.log('Admin index exists:', fs.existsSync(adminIndexPath));
 console.log('==========================================');
 
 // ======================================================
+// SERVE STATIC CLINIC ASSETS (/assets/md-logo.png, etc.)
+// ======================================================
+
+const backendAssetsPath = path.resolve(__dirname, '..', 'assets');
+if (fs.existsSync(backendAssetsPath)) {
+  app.use('/assets', express.static(backendAssetsPath));
+}
+
+// ======================================================
 // SERVE WEB FRONTEND STATIC ASSETS AT ROOT (/)
 // ======================================================
 
