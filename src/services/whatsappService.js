@@ -407,6 +407,7 @@ async function sendTemplateMessage({
     }
 
     await logDoc.save();
+    console.error(`[WhatsAppService] Meta API Rejected [${eventType}] (${errCode}): ${safeMsg}`);
 
     return {
       success: false,

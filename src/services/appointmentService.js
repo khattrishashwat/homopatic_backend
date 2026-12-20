@@ -939,6 +939,8 @@ async function resolveOrCreateClinicPatient(data = {}) {
       age: data.age !== undefined && data.age !== null && String(data.age).trim() !== '' ? Number(data.age) : undefined,
       gender: genderVal,
       clinic_code: clinicCode,
+      whatsappOptIn: Boolean(data.whatsappOptIn),
+      whatsappOptInAt: data.whatsappOptIn ? new Date() : undefined,
       address: {
         street: data.address ? String(data.address).trim() : '',
         city: data.city ? String(data.city).trim() : '',
@@ -949,6 +951,12 @@ async function resolveOrCreateClinicPatient(data = {}) {
     isNewPatient = true;
   } else {
     let updated = false;
+    if (data.whatsappOptIn && !patientDoc.whatsappOptIn) {
+      patientDoc.whatsappOptIn = true;
+      patientDoc.whatsappOptOut = false;
+      patientDoc.whatsappOptInAt = new Date();
+      updated = true;
+    }
     if ((patientDoc.age === undefined || patientDoc.age === null) && data.age) {
       patientDoc.age = Number(data.age);
       updated = true;
@@ -1091,6 +1099,7 @@ exports.createWalkinCheckin = async (data = {}) => {
     address: data.address,
     city: data.city,
     pincode: data.pincode,
+    whatsappOptIn: data.whatsappOptIn,
   });
 
   const pricing = await exports.getPricingConfig().catch(() => ({ offlineAmount: 200 }));
@@ -1181,16 +1190,31 @@ exports.createWalkinCheckin = async (data = {}) => {
     finalAppointment = await appointment.populate('slot patient');
   }
 
-  if (isNewPatient && patientDoc?.phone && patientDoc?.patientId) {
-    whatsappService
-      .sendPatientRegistrationId(patientDoc, { explicitOptIn: hasWhatsappOptIn })
-      .catch((err) => console.warn('[WhatsApp patient registration non-fatal]:', err.message));
+  let whatsappStatus = null;
+  if ((isNewPatient || (source === 'qr_checkin' && hasWhatsappOptIn)) && patientDoc?.phone && patientDoc?.patientId) {
+    try {
+      const waRes = await whatsappService.sendPatientRegistrationId(patientDoc, {
+        explicitOptIn: hasWhatsappOptIn,
+        timeoutMs: 4000,
+      });
+      whatsappStatus = {
+        sent: Boolean(waRes?.sent),
+        skipped: Boolean(waRes?.skipped),
+        reason: waRes?.reason || null,
+        errorCode: waRes?.errorCode || null,
+        errorMessage: waRes?.errorMessage || null,
+      };
+    } catch (err) {
+      console.warn('[WhatsApp patient registration non-fatal]:', err.message);
+      whatsappStatus = { sent: false, skipped: false, reason: 'dispatch_error', errorMessage: err.message };
+    }
   }
 
   return {
     appointment: finalAppointment,
     patient: patientDoc,
     isNewPatient,
+    whatsappStatus,
   };
 };
 

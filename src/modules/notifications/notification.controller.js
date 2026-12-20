@@ -58,3 +58,17 @@ exports.markAsRead = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.listWhatsAppLogs = async (req, res, next) => {
+  try {
+    const WhatsAppLog = require('../../models/WhatsAppLog');
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 25));
+    const logs = await WhatsAppLog.find({})
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+    res.json({ success: true, data: logs });
+  } catch (error) {
+    next(error);
+  }
+};
