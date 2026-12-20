@@ -242,24 +242,22 @@ exports.verifyOrderPayment = async ({ orderId, razorpay_order_id, razorpay_payme
   return order;
 };
 
-exports.notifyOrderPaymentCompleted = async (orderOrId) => {
+async function claimAndNotifyOrderWhatsApp(orderOrId, claimField, senderFn, logPrefix) {
   try {
     const orderId = orderOrId?._id || orderOrId;
     if (!orderId) return null;
 
     const claimed = await Order.findOneAndUpdate(
-      { _id: orderId, completedPaymentWhatsappSentAt: null },
-      { $set: { completedPaymentWhatsappSentAt: new Date() } },
+      { _id: orderId, [claimField]: null },
+      { $set: { [claimField]: new Date() } },
       { new: true }
     );
     if (!claimed) return null;
 
-    const waRes = await whatsappService
-      .sendOrderPaymentCompleted(claimed)
-      .catch((err) => {
-        console.error('[notifyOrderPaymentCompleted dispatch error]:', err.message);
-        return { success: false, transientFailure: true };
-      });
+    const waRes = await senderFn(claimed).catch((err) => {
+      console.error(`[${logPrefix} dispatch error]:`, err.message);
+      return { success: false, transientFailure: true };
+    });
 
     const keepClaim = Boolean(
       waRes?.sent || (waRes?.transientFailure && waRes?.logId && waRes?.retryStatus === 'scheduled')
@@ -267,14 +265,41 @@ exports.notifyOrderPaymentCompleted = async (orderOrId) => {
 
     if (!keepClaim) {
       await Order.findByIdAndUpdate(claimed._id, {
-        $set: { completedPaymentWhatsappSentAt: null },
+        $set: { [claimField]: null },
       }).catch(() => {});
     }
     return waRes;
   } catch (err) {
-    console.error('[notifyOrderPaymentCompleted error]:', err.message);
+    console.error(`[${logPrefix} error]:`, err.message);
     return null;
   }
+}
+
+exports.notifyOrderPaymentCompleted = async (orderOrId) => {
+  return claimAndNotifyOrderWhatsApp(
+    orderOrId,
+    'completedPaymentWhatsappSentAt',
+    (order) => whatsappService.sendOrderPaymentCompleted(order),
+    'notifyOrderPaymentCompleted'
+  );
+};
+
+exports.notifyOrderDispatched = async (orderOrId) => {
+  return claimAndNotifyOrderWhatsApp(
+    orderOrId,
+    'dispatchedWhatsappSentAt',
+    (order) => whatsappService.sendOrderDispatched(order),
+    'notifyOrderDispatched'
+  );
+};
+
+exports.notifyOrderDelivered = async (orderOrId) => {
+  return claimAndNotifyOrderWhatsApp(
+    orderOrId,
+    'deliveredWhatsappSentAt',
+    (order) => whatsappService.sendOrderDelivered(order),
+    'notifyOrderDelivered'
+  );
 };
 
 exports.retryOrderPayment = async (orderId) => {
@@ -418,9 +443,24 @@ exports.updateOrderStatus = async (id, status) => {
     error.statusCode = 404;
     throw error;
   }
+  const previousStatus = order.order_status;
   order.order_status = status;
   order.updated_at = new Date();
-  return order.save();
+  const saved = await order.save();
+
+  if (previousStatus !== status) {
+    if (status === 'shipped' || status === 'dispatched') {
+      exports.notifyOrderDispatched(saved._id).catch((err) => {
+        console.error('[OrderService] Order dispatch WhatsApp error:', err.message);
+      });
+    } else if (status === 'delivered') {
+      exports.notifyOrderDelivered(saved._id).catch((err) => {
+        console.error('[OrderService] Order delivered WhatsApp error:', err.message);
+      });
+    }
+  }
+
+  return saved;
 };
 
 exports.updatePaymentStatus = async (id, status) => {
@@ -536,6 +576,10 @@ exports.dispatchOrder = async (id, data = {}) => {
   }
   order.updated_at = new Date();
   await order.save();
+
+  exports.notifyOrderDispatched(order._id).catch((err) => {
+    console.error('[OrderService] Order dispatch WhatsApp error:', err.message);
+  });
 
   return order;
 };

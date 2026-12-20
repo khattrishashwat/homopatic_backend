@@ -74,6 +74,7 @@ const AppointmentSchema = new mongoose.Schema({
   confirmationWhatsappSentAt: { type: Date, default: null },
   cancellationWhatsappSentAt: { type: Date, default: null },
   missedWhatsappSentAt: { type: Date, default: null },
+  completedWhatsappSentAt: { type: Date, default: null },
   reminder24hSentAt: { type: Date, default: null },
   reminder24hClaimedAt: { type: Date, default: null },
   reminder24hFailedAt: { type: Date, default: null },

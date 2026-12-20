@@ -52,6 +52,8 @@ const OrderSchema = new mongoose.Schema({
   pendingPaymentWhatsappSentAt: { type: Date, default: null },
   pendingPaymentWhatsappFailedAt: { type: Date, default: null },
   completedPaymentWhatsappSentAt: { type: Date, default: null },
+  dispatchedWhatsappSentAt: { type: Date, default: null },
+  deliveredWhatsappSentAt: { type: Date, default: null },
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 });

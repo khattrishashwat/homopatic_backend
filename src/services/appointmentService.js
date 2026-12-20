@@ -47,6 +47,32 @@ const shouldKeepClaim = (waRes) => {
   return false;
 };
 
+const claimAndNotifyAppointmentWhatsApp = async (appointmentId, claimField, senderFn, logLabel) => {
+  try {
+    const claimed = await Appointment.findOneAndUpdate(
+      { _id: appointmentId, [claimField]: null },
+      { $set: { [claimField]: new Date() } },
+      { new: true }
+    ).populate('slot patient');
+    if (!claimed) return null;
+
+    const waRes = await senderFn(claimed).catch((e) => {
+      console.log(`[Notification ${logLabel} WhatsApp Error]:`, e.message);
+      return { success: false, transientFailure: true };
+    });
+
+    if (!shouldKeepClaim(waRes)) {
+      await Appointment.findByIdAndUpdate(claimed._id, {
+        $set: { [claimField]: null },
+      }).catch(() => {});
+    }
+    return waRes;
+  } catch (e) {
+    console.log(`[Notification ${logLabel} WhatsApp Error]:`, e.message);
+    return null;
+  }
+};
+
 const sendBookingNotifications = async (appointment, slot) => {
   try {
     let populatedAppt = appointment;
@@ -566,26 +592,19 @@ exports.updateAppointmentStatus = async (id, status, options = {}) => {
     }).catch(() => {});
 
     if (status === 'missed') {
-      (async () => {
-        const claimed = await Appointment.findOneAndUpdate(
-          { _id: appointment._id, missedWhatsappSentAt: null },
-          { $set: { missedWhatsappSentAt: new Date() } },
-          { new: true }
-        ).populate('slot patient');
-        if (claimed) {
-          const waRes = await whatsappService
-            .sendAppointmentMissed(claimed, claimed.slot)
-            .catch((e) => {
-              console.log('[Notification Missed WhatsApp Error]:', e.message);
-              return { success: false, transientFailure: true };
-            });
-          if (!shouldKeepClaim(waRes)) {
-            await Appointment.findByIdAndUpdate(claimed._id, {
-              $set: { missedWhatsappSentAt: null },
-            }).catch(() => {});
-          }
-        }
-      })().catch((e) => console.log('[Notification Missed WhatsApp Error]:', e.message));
+      claimAndNotifyAppointmentWhatsApp(
+        appointment._id,
+        'missedWhatsappSentAt',
+        (claimed) => whatsappService.sendAppointmentMissed(claimed, claimed.slot),
+        'Missed'
+      );
+    } else if (status === 'completed') {
+      claimAndNotifyAppointmentWhatsApp(
+        appointment._id,
+        'completedWhatsappSentAt',
+        (claimed) => whatsappService.sendAppointmentCompleted(claimed, claimed.slot),
+        'Completed'
+      );
     }
   }
 
@@ -648,10 +667,12 @@ exports.rescheduleAppointment = async (id, newSlotId, reason) => {
 
   const saved = await appointment.save();
 
-  // Dispatch reschedule email to Admin and Patient
+  // Dispatch reschedule email & WhatsApp notification to Patient
   saved.populate('slot patient').then((pop) => {
     emailService.sendAppointmentRescheduleEmail(pop || saved, slot, previousSlot, reason)
       .catch((e) => console.log('[Notification Reschedule Email Error]:', e.message));
+    whatsappService.sendAppointmentRescheduled(pop || saved, slot)
+      .catch((e) => console.log('[Notification Reschedule WhatsApp Error]:', e.message));
   }).catch(() => {});
 
   return saved;
@@ -667,8 +688,25 @@ exports.setConsultationMode = async (id, consultationType) => {
     throw error;
   }
 
+  const previousMode =
+    appointment.consultation_type ||
+    (String(appointment.bookingType || '').toLowerCase() === 'online' ? 'online' : 'offline');
+
   appointment.consultation_type = consultationType;
-  return appointment.save();
+  appointment.bookingType = String(consultationType).toUpperCase();
+  const saved = await appointment.save();
+
+  if (
+    previousMode !== consultationType &&
+    !['cancelled', 'rejected', 'completed', 'missed'].includes(appointment.status)
+  ) {
+    saved.populate('slot patient').then((pop) => {
+      whatsappService.sendAppointmentConsultationModeChanged(pop || saved, pop?.slot, consultationType)
+        .catch((e) => console.log('[Notification Consultation Mode WhatsApp Error]:', e.message));
+    }).catch(() => {});
+  }
+
+  return saved;
 };
 
 exports.updatePaymentStatus = async (id, paymentStatusOrOptions) => {

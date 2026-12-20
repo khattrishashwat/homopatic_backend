@@ -1,0 +1,461 @@
+[
+  {
+    "name": "mdh_appointment_confirmed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour appointment at MD's Homoeopathy has been confirmed.\n\nBooking ID: {{2}}\nConsultation Mode: {{3}}\nDate: {{4}}\nTime: {{5}}\n\nPlease arrive or join 10 minutes before your scheduled slot.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "Online Consultation",
+              "25 Dec 2026",
+              "11:00 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_contact_acknowledgement",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nThank you for contacting MD's Homoeopathy.\n\nWe have received your inquiry and our clinic team will get back to you shortly.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_order_payment_pending",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour payment for order {{2}} at MD's Homoeopathy is currently pending.\n\nAmount Due: {{3}}\n\nPlease complete your payment at the earliest so we can confirm and process your order.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "ORD-20261220-001",
+              "Rs. 1,250"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/shop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_order_payment_completed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nThank you for your payment! Your order at MD's Homoeopathy has been confirmed.\n\nOrder Number: {{2}}\nAmount Paid: {{3}}\n\nWe are preparing your order and will share updates once it is dispatched.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "ORD-20261220-001",
+              "Rs. 1,250"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/shop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_order_confirmed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour order {{2}} at MD's Homoeopathy has been confirmed.\n\nTotal Amount: {{3}}\n\nThank you for choosing MD's Homoeopathy.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "ORD-20261220-001",
+              "Rs. 1,250"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/shop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_cancelled_paid",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour appointment ({{2}}) scheduled for {{3}} at {{4}} with MD's Homoeopathy has been cancelled.\n\nRefund Amount: {{5}} (if applicable, it will be processed back to your original payment method).\n\nYou can book a new appointment anytime via our website.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "25 Dec 2026",
+              "11:00 am",
+              "Rs. 500"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_cancelled_unpaid",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour appointment ({{2}}) scheduled for {{3}} at {{4}} with MD's Homoeopathy has been cancelled.\n\nIf you wish to reschedule, you can book a new appointment anytime via our website.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "25 Dec 2026",
+              "11:00 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_missed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nIt appears you missed your scheduled appointment ({{2}}) on {{3}} at {{4}} at MD's Homoeopathy.\n\nPlease visit our website or contact the clinic to schedule a new appointment.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "25 Dec 2026",
+              "11:00 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_reminder_24h",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nThis is a reminder for your upcoming appointment at MD's Homoeopathy.\n\nBooking ID: {{2}}\nConsultation Mode: {{3}}\nDate: {{4}}\nTime: {{5}}\n\nPlease arrive or join 10 minutes before your scheduled slot.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "Clinic Visit",
+              "25 Dec 2026",
+              "11:00 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_patient_registered",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nWelcome to MD's Homoeopathy!\n\nWe are pleased to inform you that your patient registration has been successfully completed.\n\nYour Patient ID: {{2}}\n\nPlease keep your Patient ID handy for all future appointments and communications with our clinic.\n\nThank you for choosing MD's Homoeopathy. We look forward to supporting you on your journey towards better health.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "MD'sH/101/01"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_order_dispatched",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nGood news! Your order {{2}} from MD's Homoeopathy has been dispatched.\n\nCourier Partner: {{3}}\nTracking Number: {{4}}\n\nThank you for choosing MD's Homoeopathy.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "ORD-20261220-001",
+              "BlueDart",
+              "BD123456789IN"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/shop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_order_delivered",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour order {{2}} from MD's Homoeopathy has been delivered.\n\nWe hope our remedies support your good health. Feel free to visit our website or contact us anytime.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "ORD-20261220-001"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/shop"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_rescheduled",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nYour appointment with MD's Homoeopathy has been rescheduled.\n\nBooking ID: {{2}}\nConsultation Mode: {{3}}\nNew Date: {{4}}\nNew Time: {{5}}\n\nPlease arrive or join 10 minutes before your new slot.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "Online Consultation",
+              "26 Dec 2026",
+              "11:30 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_mode_changed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nThe consultation mode for your appointment with MD's Homoeopathy has been updated.\n\nBooking ID: {{2}}\nUpdated Mode: {{3}}\nDate: {{4}}\nTime: {{5}}\n\nPlease contact the clinic if you need any assistance.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "Online Consultation",
+              "25 Dec 2026",
+              "11:00 am"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "mdh_appointment_completed",
+    "language": "en_US",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "BODY",
+        "text": "Dear {{1}},\n\nThank you for completing your consultation ({{2}}) on {{3}} with MD's Homoeopathy.\n\nWe wish you a speedy recovery and good health. You can book a follow-up visit anytime on our website.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "example": {
+          "body_text": [
+            [
+              "Shashwat",
+              "#APPT-A1B2C3D4",
+              "25 Dec 2026"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "BUTTONS",
+        "buttons": [
+          {
+            "type": "URL",
+            "text": "Visit Website",
+            "url": "https://mdshomoeopathy.com/appointment"
+          }
+        ]
+      }
+    ]
+  }
+]

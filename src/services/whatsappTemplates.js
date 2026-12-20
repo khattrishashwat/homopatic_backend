@@ -78,8 +78,8 @@ function resolveAppointmentDateTime(appointment, slot) {
   return { dateStr, timeStr };
 }
 
-function resolveConsultationType(appointment) {
-  const raw = appointment?.bookingType || appointment?.consultation_type || 'offline';
+function resolveConsultationType(appointment, explicitType) {
+  const raw = explicitType || appointment?.consultation_type || appointment?.bookingType || 'offline';
   return String(raw).toLowerCase() === 'online' ? 'Online Consultation' : 'Clinic Visit';
 }
 
@@ -232,6 +232,84 @@ const TEMPLATE_DEFINITIONS = {
       sanitizeParam(patient?.name, 'Patient'),
       sanitizeParam(patient?.patientId, "MD'sH"),
     ],
+  },
+  order_dispatched: {
+    envVar: 'WHATSAPP_TPL_ORDER_DISPATCHED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_ORDER_DISPATCHED',
+    defaultName: 'mdh_order_dispatched',
+    category: 'UTILITY',
+    expectedParamCount: 4,
+    description: '11. Product Order – Dispatched with Courier & Tracking',
+    buildParams: ({ order }) => [
+      sanitizeParam(order?.customer_name, 'Customer'),
+      sanitizeParam(order?.order_number || String(order?._id || 'ORDER')),
+      sanitizeParam(order?.courier_name, 'Courier Partner'),
+      sanitizeParam(order?.tracking_number, 'Will be updated shortly'),
+    ],
+  },
+  order_delivered: {
+    envVar: 'WHATSAPP_TPL_ORDER_DELIVERED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_ORDER_DELIVERED',
+    defaultName: 'mdh_order_delivered',
+    category: 'UTILITY',
+    expectedParamCount: 2,
+    description: '12. Product Order – Delivered Confirmation',
+    buildParams: ({ order }) => [
+      sanitizeParam(order?.customer_name, 'Customer'),
+      sanitizeParam(order?.order_number || String(order?._id || 'ORDER')),
+    ],
+  },
+  appointment_rescheduled: {
+    envVar: 'WHATSAPP_TPL_APPOINTMENT_RESCHEDULED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_RESCHEDULED',
+    defaultName: 'mdh_appointment_rescheduled',
+    category: 'UTILITY',
+    expectedParamCount: 5,
+    description: '13. Appointment – Rescheduled Slot Notification',
+    buildParams: ({ appointment, slot }) => {
+      const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
+      return [
+        sanitizeParam(appointment?.patientName, 'Patient'),
+        sanitizeParam(getBookingRef(appointment)),
+        sanitizeParam(resolveConsultationType(appointment)),
+        sanitizeParam(dateStr),
+        sanitizeParam(timeStr),
+      ];
+    },
+  },
+  appointment_consultation_mode_changed: {
+    envVar: 'WHATSAPP_TPL_APPOINTMENT_MODE_CHANGED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_MODE_CHANGED',
+    defaultName: 'mdh_appointment_mode_changed',
+    category: 'UTILITY',
+    expectedParamCount: 5,
+    description: '14. Appointment – Consultation Mode Updated',
+    buildParams: ({ appointment, slot, consultationType }) => {
+      const { dateStr, timeStr } = resolveAppointmentDateTime(appointment, slot);
+      return [
+        sanitizeParam(appointment?.patientName, 'Patient'),
+        sanitizeParam(getBookingRef(appointment)),
+        sanitizeParam(resolveConsultationType(appointment, consultationType)),
+        sanitizeParam(dateStr),
+        sanitizeParam(timeStr),
+      ];
+    },
+  },
+  appointment_completed: {
+    envVar: 'WHATSAPP_TPL_APPOINTMENT_COMPLETED',
+    langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_COMPLETED',
+    defaultName: 'mdh_appointment_completed',
+    category: 'UTILITY',
+    expectedParamCount: 3,
+    description: '15. Appointment – Completed / Follow-Up',
+    buildParams: ({ appointment, slot }) => {
+      const { dateStr } = resolveAppointmentDateTime(appointment, slot);
+      return [
+        sanitizeParam(appointment?.patientName, 'Patient'),
+        sanitizeParam(getBookingRef(appointment)),
+        sanitizeParam(dateStr),
+      ];
+    },
   },
 };
 

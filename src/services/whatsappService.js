@@ -575,6 +575,66 @@ exports.sendPatientRegistrationId = async (patient, options = {}) => {
   });
 };
 
+// 11. Product Order – Dispatched with Courier & Tracking
+exports.sendOrderDispatched = async (order, options = {}) => {
+  return sendTemplateMessage({
+    to: order?.customer_phone,
+    eventType: 'order_dispatched',
+    context: { order },
+    orderId: order?._id,
+    explicitOptIn: Boolean(order?.whatsappOptIn),
+    ...options,
+  });
+};
+
+// 12. Product Order – Delivered Confirmation
+exports.sendOrderDelivered = async (order, options = {}) => {
+  return sendTemplateMessage({
+    to: order?.customer_phone,
+    eventType: 'order_delivered',
+    context: { order },
+    orderId: order?._id,
+    explicitOptIn: Boolean(order?.whatsappOptIn),
+    ...options,
+  });
+};
+
+// 13. Appointment – Rescheduled Slot Notification
+exports.sendAppointmentRescheduled = async (appointment, slot, options = {}) => {
+  return sendTemplateMessage({
+    to: resolveAppointmentRecipient(appointment),
+    eventType: 'appointment_rescheduled',
+    context: { appointment, slot },
+    appointmentId: appointment?._id,
+    explicitOptIn: resolveAppointmentOptIn(appointment),
+    ...options,
+  });
+};
+
+// 14. Appointment – Consultation Mode Updated
+exports.sendAppointmentConsultationModeChanged = async (appointment, slot, consultationType, options = {}) => {
+  return sendTemplateMessage({
+    to: resolveAppointmentRecipient(appointment),
+    eventType: 'appointment_consultation_mode_changed',
+    context: { appointment, slot, consultationType },
+    appointmentId: appointment?._id,
+    explicitOptIn: resolveAppointmentOptIn(appointment),
+    ...options,
+  });
+};
+
+// 15. Appointment – Completed / Follow-Up
+exports.sendAppointmentCompleted = async (appointment, slot, options = {}) => {
+  return sendTemplateMessage({
+    to: resolveAppointmentRecipient(appointment),
+    eventType: 'appointment_completed',
+    context: { appointment, slot },
+    appointmentId: appointment?._id,
+    explicitOptIn: resolveAppointmentOptIn(appointment),
+    ...options,
+  });
+};
+
 // Deprecated legacy helper preserved safely so existing callers do not crash; never fakes success or sends free-form text
 exports.sendWhatsAppMessage = async () => {
   return {
@@ -622,7 +682,11 @@ async function resolveRetryContext(log) {
       return { valid: false, reason: 'appointment_deleted' };
     }
 
-    if (log.eventType === 'appointment_confirmed' || log.eventType === 'appointment_reminder_24h') {
+    if (
+      log.eventType === 'appointment_confirmed' ||
+      log.eventType === 'appointment_reminder_24h' ||
+      log.eventType === 'appointment_rescheduled'
+    ) {
       if (['cancelled', 'rejected', 'completed', 'missed'].includes(appointment.status)) {
         return { valid: false, reason: `appointment_${appointment.status}` };
       }
@@ -633,6 +697,10 @@ async function resolveRetryContext(log) {
       if (slotStart && new Date(slotStart).getTime() <= Date.now()) {
         return { valid: false, reason: 'appointment_already_past' };
       }
+    } else if (log.eventType === 'appointment_consultation_mode_changed') {
+      if (['cancelled', 'rejected', 'completed', 'missed'].includes(appointment.status)) {
+        return { valid: false, reason: `appointment_${appointment.status}` };
+      }
     } else if (
       log.eventType === 'appointment_cancelled_paid' ||
       log.eventType === 'appointment_cancelled_unpaid'
@@ -642,6 +710,10 @@ async function resolveRetryContext(log) {
       }
     } else if (log.eventType === 'appointment_missed') {
       if (appointment.status !== 'missed') {
+        return { valid: false, reason: `appointment_status_${appointment.status}` };
+      }
+    } else if (log.eventType === 'appointment_completed') {
+      if (appointment.status !== 'completed') {
         return { valid: false, reason: `appointment_status_${appointment.status}` };
       }
     }
@@ -667,6 +739,15 @@ async function resolveRetryContext(log) {
     }
     if (log.eventType === 'order_payment_completed' && order.payment_status !== 'completed') {
       return { valid: false, reason: `order_payment_${order.payment_status}` };
+    }
+    if (
+      log.eventType === 'order_dispatched' &&
+      !['shipped', 'dispatched', 'delivered'].includes(order.order_status)
+    ) {
+      return { valid: false, reason: `order_status_${order.order_status}` };
+    }
+    if (log.eventType === 'order_delivered' && order.order_status !== 'delivered') {
+      return { valid: false, reason: `order_status_${order.order_status}` };
     }
 
     return {
