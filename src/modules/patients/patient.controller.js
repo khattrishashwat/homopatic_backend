@@ -20,6 +20,7 @@ exports.createPatient = async (req, res, next) => {
       family_group: req.body.family_group,
       medical_history: req.body.medical_history,
       notes: req.body.notes,
+      whatsappOptIn: Boolean(req.body.whatsappOptIn),
     });
     res.status(201).json({ success: true, data: patient });
   } catch (error) {

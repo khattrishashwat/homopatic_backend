@@ -59,6 +59,9 @@ WHATSAPP_TPL_LANG_ORDER_PAYMENT_COMPLETED=en_US
 WHATSAPP_TPL_APPOINTMENT_REMINDER_24H=mdh_appointment_reminder_24h
 WHATSAPP_TPL_LANG_APPOINTMENT_REMINDER_24H=en_US
 
+WHATSAPP_TPL_PATIENT_REGISTERED=mdh_patient_registered
+WHATSAPP_TPL_LANG_PATIENT_REGISTERED=en_US
+
 # Reserved (no active caller; consolidated into order_payment_completed)
 WHATSAPP_TPL_ORDER_CONFIRMED=mdh_order_confirmed
 WHATSAPP_TPL_LANG_ORDER_CONFIRMED=en_US
@@ -91,6 +94,7 @@ Create the following **Utility** templates with exact ordered positional variabl
 | `order_payment_pending` | `mdh_order_payment_pending` | `WHATSAPP_TPL_LANG_ORDER_PAYMENT_PENDING` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
 | `order_payment_completed` | `mdh_order_payment_completed` | `WHATSAPP_TPL_LANG_ORDER_PAYMENT_COMPLETED` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
 | `appointment_reminder_24h` | `mdh_appointment_reminder_24h` | `WHATSAPP_TPL_LANG_APPOINTMENT_REMINDER_24H` | 5 | `{{1}}` Patient Name, `{{2}}` Booking ID, `{{3}}` Mode, `{{4}}` Date (IST), `{{5}}` Time (IST) |
+| `patient_registered` | `mdh_patient_registered` | `WHATSAPP_TPL_LANG_PATIENT_REGISTERED` | 2 | `{{1}}` Patient Name, `{{2}}` Clinic Patient ID (`MD'sH/...`) |
 | `order_confirmed` *(unused)* | `mdh_order_confirmed` | `WHATSAPP_TPL_LANG_ORDER_CONFIRMED` | 3 | `{{1}}` Customer Name, `{{2}}` Order Number, `{{3}}` Amount (`Rs. ...`) |
 
 ---

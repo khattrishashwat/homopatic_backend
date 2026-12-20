@@ -7,7 +7,7 @@ const WhatsAppConsentSchema = new mongoose.Schema(
     optedOut: { type: Boolean, default: false },
     source: {
       type: String,
-      enum: ['appointment_form', 'contact_form', 'checkout_form', 'admin', 'webhook_reply', 'unknown'],
+      enum: ['appointment_form', 'contact_form', 'checkout_form', 'qr_checkin', 'walkin_admin', 'admin', 'webhook_reply', 'unknown'],
       default: 'unknown',
     },
     optedInAt: { type: Date },

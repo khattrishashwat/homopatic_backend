@@ -207,6 +207,7 @@ async function sendTemplateMessage({
   try {
     const config = getWhatsAppConfig();
     if (!config.enabledByEnv) {
+      console.warn(`[WhatsAppService] Skipped [${eventType}]: whatsapp_disabled_by_env`);
       return {
         success: false,
         sent: false,
@@ -218,6 +219,7 @@ async function sendTemplateMessage({
 
     const siteEnabled = await isSiteWhatsAppEnabled();
     if (!siteEnabled) {
+      console.warn(`[WhatsAppService] Skipped [${eventType}]: whatsapp_disabled_in_settings`);
       return {
         success: false,
         sent: false,
@@ -229,6 +231,7 @@ async function sendTemplateMessage({
 
     const eligibility = await checkWhatsAppEligibility({ rawPhone: to, explicitOptIn });
     if (!eligibility.eligible) {
+      console.warn(`[WhatsAppService] Skipped [${eventType}] for ${to || 'unknown'}: ${eligibility.reason}`);
       return {
         success: false,
         sent: false,
@@ -279,7 +282,11 @@ async function sendTemplateMessage({
     }
 
     const safeContextData =
-      eventType === 'contact_acknowledgement' ? { name: context?.name } : undefined;
+      eventType === 'contact_acknowledgement'
+        ? { name: context?.name }
+        : eventType === 'patient_registered'
+        ? { name: context?.patient?.name, patientId: context?.patient?.patientId }
+        : undefined;
 
     if (existingLogId) {
       logDoc = await WhatsAppLog.findById(existingLogId);
@@ -555,6 +562,18 @@ exports.sendAppointmentReminder24h = async (appointment, slot, options = {}) => 
   });
 };
 
+// 10. New Patient Registration – Clinic Patient ID (MD'sH/...)
+exports.sendPatientRegistrationId = async (patient, options = {}) => {
+  const { explicitOptIn, ...restOptions } = options;
+  return sendTemplateMessage({
+    to: patient?.phone,
+    eventType: 'patient_registered',
+    context: { patient },
+    explicitOptIn: Boolean(explicitOptIn ?? patient?.whatsappOptIn),
+    ...restOptions,
+  });
+};
+
 // Deprecated legacy helper preserved safely so existing callers do not crash; never fakes success or sends free-form text
 exports.sendWhatsAppMessage = async () => {
   return {
@@ -574,6 +593,21 @@ async function resolveRetryContext(log) {
       valid: true,
       to: log.recipientPhone,
       context: { name: log.contextData?.name || log.payload?.parameters?.[0] || 'Visitor' },
+      explicitOptIn: false,
+    };
+  }
+
+  if (log.eventType === 'patient_registered') {
+    return {
+      valid: true,
+      to: log.recipientPhone,
+      context: {
+        patient: {
+          name: log.contextData?.name || log.payload?.parameters?.[0] || 'Patient',
+          patientId: log.contextData?.patientId || log.payload?.parameters?.[1] || "MD'sH",
+          phone: log.recipientPhone,
+        },
+      },
       explicitOptIn: false,
     };
   }

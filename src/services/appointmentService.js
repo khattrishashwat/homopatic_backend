@@ -237,6 +237,7 @@ exports.bookAppointment = async (data) => {
   // Resolve or create official clinic Patient profile (MD'sH/xxx/01)
   const { patientDoc } = await resolveOrCreateClinicPatient(data);
 
+  const rawPhone = data.phone ? String(data.phone).trim() : (patientDoc?.phone || '');
   const patientObjectId = patientDoc ? patientDoc._id : (data.patientId || undefined);
   const officialPatientId = patientDoc ? patientDoc.patientId : (data.customerId || undefined);
 
@@ -1102,6 +1103,15 @@ exports.createWalkinCheckin = async (data = {}) => {
   const source = data.source === 'walkin_admin' ? 'walkin_admin' : 'qr_checkin';
   const rawMethod = String(data.paymentMethod || 'cash').trim().toLowerCase();
   const paymentMethod = ['cash', 'upi', 'card', 'offline', 'online'].includes(rawMethod) ? rawMethod : 'cash';
+  const hasWhatsappOptIn = Boolean(data.whatsappOptIn);
+
+  if (hasWhatsappOptIn && phone) {
+    await whatsappService.recordWhatsAppConsent({
+      phone,
+      optIn: true,
+      source,
+    }).catch((err) => console.warn('[WhatsApp walkin consent record non-fatal]:', err.message));
+  }
 
   const now = new Date();
   const aptDate = data.appointmentDate ? new Date(data.appointmentDate) : now;
@@ -1150,6 +1160,8 @@ exports.createWalkinCheckin = async (data = {}) => {
     appointmentDate: aptDate,
     appointmentTime: aptTime,
     customerId: patientDoc.patientId,
+    whatsappOptIn: hasWhatsappOptIn,
+    whatsappOptInAt: hasWhatsappOptIn ? new Date() : undefined,
     notes:
       data.notes ||
       `${source === 'qr_checkin' ? 'Clinic QR Self Check-in' : 'Clinic Walk-in Booking'} | Patient ID: ${patientDoc.patientId}`,
@@ -1167,6 +1179,12 @@ exports.createWalkinCheckin = async (data = {}) => {
     });
   } else {
     finalAppointment = await appointment.populate('slot patient');
+  }
+
+  if (isNewPatient && patientDoc?.phone && patientDoc?.patientId) {
+    whatsappService
+      .sendPatientRegistrationId(patientDoc, { explicitOptIn: hasWhatsappOptIn })
+      .catch((err) => console.warn('[WhatsApp patient registration non-fatal]:', err.message));
   }
 
   return {

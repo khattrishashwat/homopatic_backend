@@ -4,6 +4,7 @@ const Appointment = require('../../models/Appointment');
 const Prescription = require('../../models/Prescription');
 const MedicalRecord = require('../../models/MedicalRecord');
 const Payment = require('../../models/Payment');
+const whatsappService = require('../../services/whatsappService');
 const { v4: uuidv4 } = require('uuid');
 
 exports.generatePatientId = async (clinicCode = '01') => {
@@ -96,7 +97,7 @@ exports.createPatient = async (data) => {
     };
   }
 
-  return Patient.create({
+  const patient = await Patient.create({
     patientId,
     clinic_code: String(clinicCode).padStart(2, '0'),
     user: data.userId,
@@ -113,7 +114,22 @@ exports.createPatient = async (data) => {
     relationship: data.relationship,
     medical_history: data.medical_history || [],
     notes: data.notes || '',
+    whatsappOptIn: Boolean(data.whatsappOptIn),
+    whatsappOptInAt: data.whatsappOptIn ? new Date() : undefined,
   });
+
+  if (data.whatsappOptIn && patient.phone && patient.patientId) {
+    (async () => {
+      await whatsappService.recordWhatsAppConsent({
+        phone: patient.phone,
+        optIn: true,
+        source: 'admin',
+      });
+      await whatsappService.sendPatientRegistrationId(patient, { explicitOptIn: true });
+    })().catch((err) => console.warn('[PatientService] WhatsApp registration ID non-fatal:', err.message));
+  }
+
+  return patient;
 };
 
 exports.updatePatient = async (id, data) => {
