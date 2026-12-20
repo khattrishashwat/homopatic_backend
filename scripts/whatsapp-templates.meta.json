@@ -1,6 +1,6 @@
 [
   {
-    "name": "mdh_appointment_confirmed",
+    "name": "mdh_appointment_confirmed_v2",
     "language": "en_US",
     "category": "UTILITY",
     "components": [
@@ -355,7 +355,7 @@
     ]
   },
   {
-    "name": "mdh_appointment_rescheduled",
+    "name": "mdh_appointment_rescheduled_v2",
     "language": "en_US",
     "category": "UTILITY",
     "components": [

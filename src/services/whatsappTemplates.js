@@ -87,7 +87,7 @@ const TEMPLATE_DEFINITIONS = {
   appointment_confirmed: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_CONFIRMED',
     langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_CONFIRMED',
-    defaultName: 'mdh_appointment_confirmed',
+    defaultName: 'mdh_appointment_confirmed_v2',
     category: 'UTILITY',
     expectedParamCount: 5,
     description: '1. Appointment – Patient confirmation',
@@ -262,7 +262,7 @@ const TEMPLATE_DEFINITIONS = {
   appointment_rescheduled: {
     envVar: 'WHATSAPP_TPL_APPOINTMENT_RESCHEDULED',
     langEnvVar: 'WHATSAPP_TPL_LANG_APPOINTMENT_RESCHEDULED',
-    defaultName: 'mdh_appointment_rescheduled',
+    defaultName: 'mdh_appointment_rescheduled_v2',
     category: 'UTILITY',
     expectedParamCount: 5,
     description: '13. Appointment – Rescheduled Slot Notification',

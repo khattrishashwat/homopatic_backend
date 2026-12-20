@@ -52,7 +52,7 @@ async function fetchExistingTemplates({ wabaId, accessToken, version }) {
   const existing = new Map();
   let nextUrl = `https://graph.facebook.com/${version}/${encodeURIComponent(
     wabaId
-  )}/message_templates?fields=id,name,status,category,language&limit=100`;
+  )}/message_templates?fields=id,name,status,category,language,rejected_reason&limit=100`;
 
   while (nextUrl) {
     const res = await fetch(nextUrl, {
@@ -131,7 +131,8 @@ async function main() {
   if (statusOnly) {
     console.log(`Found ${existing.size} templates on Meta:`);
     for (const item of existing.values()) {
-      console.log(`- ${item.name} (${item.language}) -> ${item.status} [${item.category}]`);
+      const extra = item.rejected_reason ? ` | rejected_reason=${item.rejected_reason}` : '';
+      console.log(`- ${item.name} (${item.language}) -> ${item.status} [${item.category}]${extra}`);
     }
     return;
   }
