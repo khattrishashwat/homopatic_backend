@@ -276,31 +276,21 @@
     ]
   },
   {
-    "name": "mdh_patient_registered",
+    "name": "mdh_patient_registration_confirmation",
     "language": "en_US",
     "category": "UTILITY",
     "components": [
       {
         "type": "BODY",
-        "text": "Dear {{1}},\n\nWelcome to MD's Homoeopathy!\n\nWe are pleased to inform you that your patient registration has been successfully completed.\n\nYour Patient ID: {{2}}\n\nPlease keep your Patient ID handy for all future appointments and communications with our clinic.\n\nThank you for choosing MD's Homoeopathy. We look forward to supporting you on your journey towards better health.\n\nWarm regards,\nTeam MD's Homoeopathy",
+        "text": "Dear {{1}},\n\nYour patient registration at MD's Homoeopathy has been successfully completed.\n\nYour registered Patient ID is {{2}}.\n\nPlease use this Patient ID for future appointments and clinic-related communication.\n\nThank you,\nTeam MD's Homoeopathy",
         "example": {
           "body_text": [
             [
               "Shashwat",
-              "MD'sH/101/01"
+              "MD'SH/101/01"
             ]
           ]
         }
-      },
-      {
-        "type": "BUTTONS",
-        "buttons": [
-          {
-            "type": "URL",
-            "text": "Visit Website",
-            "url": "https://mdshomoeopathy.com"
-          }
-        ]
       }
     ]
   },

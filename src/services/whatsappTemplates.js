@@ -224,7 +224,7 @@ const TEMPLATE_DEFINITIONS = {
   patient_registered: {
     envVar: 'WHATSAPP_TPL_PATIENT_REGISTERED',
     langEnvVar: 'WHATSAPP_TPL_LANG_PATIENT_REGISTERED',
-    defaultName: 'mdh_patient_registered',
+    defaultName: 'mdh_patient_registration_confirmation',
     category: 'UTILITY',
     expectedParamCount: 2,
     description: '10. New Patient Registration – Clinic Patient ID (MD\'sH/...)',
